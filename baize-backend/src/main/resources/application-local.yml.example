@@ -1,0 +1,8 @@
+# 复制本文件为 application-local.yml 并填写你本地 PostgreSQL 的账号与密码
+# 注意：application-local.yml 已加入 .gitignore，不会被提交到 Git 仓库
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/baize_platform
+    username: postgres
+    password: your_local_postgres_password_here

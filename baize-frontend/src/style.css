@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: #0f172a;
+  background:
+    radial-gradient(circle at 12% 14%, rgba(59, 130, 246, 0.16), transparent 36%),
+    radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.14), transparent 34%),
+    radial-gradient(circle at 50% 92%, rgba(99, 102, 241, 0.10), transparent 40%),
+    #f3f6fb;
+}
+
+/* Apple Sequoia × Material 3 高通透毛玻璃卡片 */
+.glass-card {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+  border-radius: 1.25rem;
+}
+
+/* 高对比度红牌越权拦截条（纯 CSS 深底白字，彻底杜绝对比度过低问题） */
+.red-card-banner {
+  background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%);
+  color: #ffffff;
+  border: 1px solid rgba(254, 202, 202, 0.45);
+  box-shadow: 0 12px 28px rgba(185, 28, 28, 0.28);
+  border-radius: 1rem;
+}
+
+/* 高对比度 ⚖️ RULES 强提醒徽章 */
+.rule-badge {
+  background: linear-gradient(135deg, #c2410c 0%, #ea580c 100%);
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 9999px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.75rem;
+}

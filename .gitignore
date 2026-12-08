@@ -1,0 +1,31 @@
+# Local secrets & environment-specific configs (NEVER commit local DB passwords)
+application-local.yml
+**/application-local.yml
+.env
+.env.local
+.env.*.local
+
+# Java / Maven / Gradle
+target/
+build/
+.gradle/
+*.jar
+*.war
+*.class
+hs_err_pid*
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+.pnpm-store/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+*.log
