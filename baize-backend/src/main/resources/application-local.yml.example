@@ -6,3 +6,13 @@ spring:
     url: jdbc:postgresql://localhost:5432/baize_platform
     username: postgres
     password: your_local_postgres_password_here
+
+baize:
+  llm:
+    enabled: true
+    base-url: https://qsai.qzbigdata.com/v1
+    api-key: your_openai_compatible_api_key_here
+    fast-model: fast
+    deep-model: deep
+    timeout-seconds: 45
+    offline-fallback: true

@@ -1,5 +1,7 @@
 package com.baize.adapter;
 
+import com.baize.common.BizException;
+import com.baize.common.ErrorCode;
 import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContext;
 import com.baize.security.ViewProjectionService;
@@ -12,7 +14,7 @@ import org.springframework.stereotype.Component;
 import java.util.*;
 
 /**
- * 内置轻托管适配器：读写 PostgreSQL 的 onto_object_instance (JSONB)，
+ * 内置轻托管适配器：真实读写 PostgreSQL 的 onto_object_instance (JSONB)，
  * 强制在后端执行 行级 ABAC 过滤 + 列级视图投影 + Action 按钮绑定。
  */
 @Component
@@ -31,9 +33,8 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
 
     @Override
     public List<OntoObjectRecord> query(String objectType, Map<String, Object> filters, UserContext ctx) {
-        String requestedDepotId = filters != null ? (String) filters.get("depotId") : null;
+        String requestedDepotId = filters != null && filters.get("depotId") != null ? String.valueOf(filters.get("depotId")) : null;
         if (requestedDepotId != null && !requestedDepotId.isBlank()) {
-            // 显式请求跨场站数据时，后端直接硬拦截并写入审计账本
             permissionGuard.assertDepotAccess(ctx, requestedDepotId);
         }
 
@@ -51,11 +52,20 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
             args.add(objectType);
         }
 
+        if (filters != null && filters.get("industryDomain") != null && !String.valueOf(filters.get("industryDomain")).isBlank()) {
+            sql.append(" AND industry_domain = ?");
+            args.add(String.valueOf(filters.get("industryDomain")));
+        }
+
+        if (filters != null && filters.get("status") != null && !String.valueOf(filters.get("status")).isBlank()) {
+            sql.append(" AND status = ?");
+            args.add(String.valueOf(filters.get("status")));
+        }
+
         if (requestedDepotId != null && !requestedDepotId.isBlank()) {
             sql.append(" AND depot_id = ?");
             args.add(requestedDepotId);
         } else if (!ctx.hasAllScope(ctx.getAllowedDepotIds())) {
-            // 行级 ABAC SQL 硬隔离
             List<String> allowedDepots = ctx.getAllowedDepotIds();
             if (allowedDepots.isEmpty()) {
                 return Collections.emptyList();
@@ -65,13 +75,12 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
             args.addAll(allowedDepots);
         }
 
-        // 维修员行级模式：仅可见分派给本人的工单
         if ("OWNER_ONLY".equalsIgnoreCase(ctx.getRowScopeMode()) && "Incident".equalsIgnoreCase(objectType)) {
             sql.append(" AND owner_id = ?");
             args.add(ctx.getUserCode());
         }
 
-        sql.append(" ORDER BY id ASC");
+        sql.append(" ORDER BY id DESC");
 
         return jdbcTemplate.query(sql.toString(), (rs, rowNum) -> {
             Map<String, Object> rawProps = parseMap(rs.getString("props"));
@@ -95,14 +104,152 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
         }, args.toArray());
     }
 
+    public OntoObjectRecord findByCode(String instanceCode, UserContext ctx, boolean applyProjection) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                """
+                SELECT instance_code, object_type_code, industry_domain, title, status, severity,
+                       depot_id, depot_name, owner_id, source_mode, external_ref_no, properties::text AS props
+                FROM onto_object_instance
+                WHERE instance_code = ?
+                """,
+                instanceCode
+        );
+        if (rows.isEmpty()) {
+            throw new BizException(ErrorCode.NOT_FOUND, "未找到本体实例: " + instanceCode);
+        }
+        Map<String, Object> r = rows.get(0);
+        String depotId = String.valueOf(r.get("depot_id"));
+        if (ctx != null) {
+            permissionGuard.assertDepotAccess(ctx, depotId);
+        }
+        String objectType = String.valueOf(r.get("object_type_code"));
+        Map<String, Object> rawProps = parseMap((String) r.get("props"));
+        Map<String, Object> roleViewConfig = loadRoleViewConfig(objectType);
+        Map<String, Object> props = (applyProjection && ctx != null)
+                ? viewProjectionService.projectProperties(rawProps, roleViewConfig, ctx)
+                : rawProps;
+        List<String> actions = ctx != null
+                ? viewProjectionService.resolveAuthorizedActions(roleViewConfig, ctx)
+                : List.of();
+
+        return OntoObjectRecord.builder()
+                .instanceCode(String.valueOf(r.get("instance_code")))
+                .objectTypeCode(objectType)
+                .industryDomain(String.valueOf(r.get("industry_domain")))
+                .title(String.valueOf(r.get("title")))
+                .status(String.valueOf(r.get("status")))
+                .severity(String.valueOf(r.get("severity")))
+                .depotId(depotId)
+                .depotName(String.valueOf(r.get("depot_name")))
+                .ownerId(r.get("owner_id") != null ? String.valueOf(r.get("owner_id")) : null)
+                .sourceMode(String.valueOf(r.get("source_mode")))
+                .externalRefNo(r.get("external_ref_no") != null ? String.valueOf(r.get("external_ref_no")) : null)
+                .properties(props)
+                .authorizedActions(actions)
+                .build();
+    }
+
+    public OntoObjectRecord createInstance(
+            String instanceCode,
+            String objectTypeCode,
+            String industryDomain,
+            String title,
+            String status,
+            String severity,
+            String depotId,
+            String depotName,
+            String ownerId,
+            String sourceMode,
+            String externalRefNo,
+            Map<String, Object> properties,
+            UserContext ctx) {
+        if (ctx != null) {
+            permissionGuard.assertDepotAccess(ctx, depotId);
+        }
+        String code = (instanceCode == null || instanceCode.isBlank())
+                ? generateCode(objectTypeCode)
+                : instanceCode.trim();
+        String propsJson = toJson(properties != null ? properties : Map.of());
+        jdbcTemplate.update(
+                """
+                INSERT INTO onto_object_instance (
+                    instance_code, object_type_code, industry_domain, title, status, severity,
+                    depot_id, depot_name, owner_id, source_mode, external_ref_no, properties
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+                """,
+                code,
+                objectTypeCode,
+                industryDomain != null && !industryDomain.isBlank() ? industryDomain : "TRANSIT",
+                title,
+                status != null && !status.isBlank() ? status : "OPEN",
+                severity != null && !severity.isBlank() ? severity : "MEDIUM",
+                depotId,
+                depotName != null && !depotName.isBlank() ? depotName : depotId,
+                ownerId,
+                sourceMode != null && !sourceMode.isBlank() ? sourceMode : adapterMode(),
+                externalRefNo,
+                propsJson
+        );
+        return findByCode(code, ctx, true);
+    }
+
+    public OntoObjectRecord updateInstance(
+            String instanceCode,
+            String title,
+            String status,
+            String severity,
+            String ownerId,
+            String externalRefNo,
+            Map<String, Object> propertiesPatch,
+            UserContext ctx) {
+        OntoObjectRecord existing = findByCode(instanceCode, ctx, false);
+        Map<String, Object> mergedProps = new LinkedHashMap<>(existing.getProperties() != null ? existing.getProperties() : Map.of());
+        if (propertiesPatch != null) {
+            mergedProps.putAll(propertiesPatch);
+        }
+        jdbcTemplate.update(
+                """
+                UPDATE onto_object_instance
+                SET title = COALESCE(?, title),
+                    status = COALESCE(?, status),
+                    severity = COALESCE(?, severity),
+                    owner_id = COALESCE(?, owner_id),
+                    external_ref_no = COALESCE(?, external_ref_no),
+                    properties = ?::jsonb,
+                    updated_at = NOW()
+                WHERE instance_code = ?
+                """,
+                blankToNull(title),
+                blankToNull(status),
+                blankToNull(severity),
+                blankToNull(ownerId),
+                blankToNull(externalRefNo),
+                toJson(mergedProps),
+                instanceCode
+        );
+        return findByCode(instanceCode, ctx, true);
+    }
+
     @Override
     public Map<String, Object> executeWrite(String actionCode, Map<String, Object> formData, UserContext ctx) {
-        return Map.of(
-                "adapterMode", adapterMode(),
-                "actionCode", actionCode,
-                "receiptNo", "BZ-HOSTED-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(),
-                "status", "ACCEPTED_WEEK1_SKELETON"
-        );
+        Map<String, Object> data = formData != null ? formData : Map.of();
+        String receiptNo = "BZ-HOSTED-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String targetCode = data.get("instanceCode") != null ? String.valueOf(data.get("instanceCode"))
+                : (data.get("incidentCode") != null ? String.valueOf(data.get("incidentCode")) : null);
+
+        if (targetCode != null && !targetCode.isBlank()) {
+            String newStatus = data.get("status") != null ? String.valueOf(data.get("status")) : null;
+            String newOwner = data.get("assigneeCode") != null ? String.valueOf(data.get("assigneeCode")) : null;
+            updateInstance(targetCode, null, newStatus, null, newOwner, receiptNo, data, ctx);
+        }
+
+        Map<String, Object> receipt = new LinkedHashMap<>();
+        receipt.put("adapterMode", adapterMode());
+        receipt.put("actionCode", actionCode);
+        receipt.put("receiptNo", receiptNo);
+        receipt.put("instanceCode", targetCode);
+        receipt.put("status", "PERSISTED");
+        return receipt;
     }
 
     private Map<String, Object> loadRoleViewConfig(String objectType) {
@@ -119,12 +266,34 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
 
     private Map<String, Object> parseMap(String json) {
         if (json == null || json.isBlank()) {
-            return Collections.emptyMap();
+            return new LinkedHashMap<>();
         }
         try {
             return objectMapper.readValue(json, new TypeReference<>() {});
         } catch (Exception e) {
-            return Collections.emptyMap();
+            return new LinkedHashMap<>();
         }
+    }
+
+    private String toJson(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private String blankToNull(String val) {
+        return (val == null || val.isBlank()) ? null : val;
+    }
+
+    private String generateCode(String objectTypeCode) {
+        String prefix = switch (objectTypeCode != null ? objectTypeCode : "OBJ") {
+            case "Incident" -> "INC";
+            case "Asset" -> "AST";
+            case "LeaveRequest" -> "OA";
+            default -> "OBJ";
+        };
+        return prefix + "-2026-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
     }
 }

@@ -30,7 +30,7 @@ public class SecurityConfig {
     private final JwtAuthFilter jwtAuthFilter;
     private final ObjectMapper objectMapper;
 
-    @Value("${baize.cors.allowed-origins:http://localhost:5173}")
+    @Value("${baize.cors.allowed-origins:http://localhost:15173,http://127.0.0.1:15173}")
     private List<String> allowedOrigins;
 
     @Bean

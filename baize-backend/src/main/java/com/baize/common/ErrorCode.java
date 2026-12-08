@@ -13,6 +13,8 @@ public enum ErrorCode {
     PERM_ACTION_DENIED(HttpStatus.FORBIDDEN, "PERM_ACTION_DENIED", "四维权限拦截[④Action二次鉴权]：当前岗位无权执行该写回操作"),
     PERM_SOD_VIOLATION(HttpStatus.FORBIDDEN, "PERM_SOD_VIOLATION", "四维权限拦截[④职责分离SoD]：监管角色严禁越级创建或篡改一线业务工单"),
     PERM_MENU_DENIED(HttpStatus.FORBIDDEN, "PERM_MENU_DENIED", "四维权限拦截：当前岗位无权访问该治理模块"),
+    RULE_VIOLATION(HttpStatus.UNPROCESSABLE_ENTITY, "RULE_VIOLATION", "触发强制规章 RULES 红线拦截"),
+    NOT_FOUND(HttpStatus.NOT_FOUND, "NOT_FOUND", "未找到目标业务对象或配置"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "请求参数不合法"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "系统内部异常");
 

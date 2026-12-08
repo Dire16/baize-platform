@@ -85,10 +85,24 @@
     <!-- CENTER: 白泽 · 权限感知协同助手 -->
     <section class="lg:col-span-6 glass-panel p-4 flex flex-col min-h-0">
       <div class="pb-3 border-b border-slate-200/70 space-y-2.5 shrink-0">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2">
             <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-blue-600 to-sky-400 shadow-sm shadow-blue-400/50"></span>
             <h2 class="text-[14.5px] font-semibold text-slate-900">白泽 · 权限感知协同助手</h2>
+            <button
+              type="button"
+              class="text-[10.5px] px-2.5 py-0.5 rounded-full border font-medium transition flex items-center gap-1"
+              :class="
+                llmStatus.configured
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
+              "
+              title="点击实时 Ping 公司大模型连通性"
+              @click="pingLlmNow"
+            >
+              <span class="w-1.5 h-1.5 rounded-full" :class="llmStatus.configured ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+              <span>{{ llmStatus.configured ? `公司模型 ${llmStatus.fastModel} 在线` : '离线兜底模式' }}</span>
+            </button>
           </div>
           <div
             v-if="anchoredIncident"
@@ -154,7 +168,15 @@
           <!-- Assistant Rich Card -->
           <div v-else class="animate-in space-y-2.5 max-w-[98%]">
             <div class="glass-card p-3.5 text-[13px] text-slate-800 space-y-2.5">
-              <div v-html="m.text"></div>
+              <div class="whitespace-pre-wrap leading-relaxed" v-html="m.text"></div>
+              <div v-if="m.llmMeta" class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[10.5px] text-slate-400 font-mono">
+                <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">
+                  🤖 {{ m.llmMeta.model }}
+                </span>
+                <span>耗时 {{ m.llmMeta.elapsedMs }}ms</span>
+                <span v-if="m.llmMeta.totalTokens">Tokens {{ m.llmMeta.totalTokens }}</span>
+                <span v-if="m.llmMeta.traceId">审计 {{ m.llmMeta.traceId }}</span>
+              </div>
 
               <!-- 老师傅实战经验提示 -->
               <div
@@ -344,10 +366,11 @@
           />
           <button
             type="button"
-            class="apple-btn-primary px-4 py-1.5 text-[12.5px] font-medium flex items-center gap-1.5 shrink-0"
+            class="apple-btn-primary px-4 py-1.5 text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            :disabled="sendingChat"
             @click="handleFreeSend"
           >
-            <span>发送</span>
+            <span>{{ sendingChat ? '思考中...' : '发送' }}</span>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 5l7 7-7 7" />
             </svg>
@@ -358,15 +381,18 @@
 
     <!-- RIGHT: 白泽图 SVG + 实时审计留痕流 -->
     <section class="lg:col-span-3 flex flex-col gap-3 min-h-0">
-      <!-- 白泽图 SVG Mini Graph -->
-      <div class="glass-panel p-3.5 shrink-0">
-        <div class="flex items-center justify-between mb-2">
-          <h3 class="text-[13px] font-semibold text-slate-900">白泽图</h3>
+      <!-- 白泽图 SVG + Real Ontology Graph Nodes -->
+      <div class="glass-panel p-3.5 shrink-0 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <h3 class="text-[13px] font-semibold text-slate-900">白泽图</h3>
+            <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">实时本体图谱</span>
+          </div>
           <span class="text-[11px] text-blue-600 font-medium">
-            {{ auth.scenario === 'bus' ? '公交模板' : '水务模板' }}
+            {{ liveGraph ? `${liveGraph.nodes.length} 节点 · ${liveGraph.edges.length} 边` : auth.scenario === 'bus' ? '公交模板' : '水务模板' }}
           </span>
         </div>
-        <svg viewBox="0 0 320 158" class="w-full h-[158px] select-none">
+        <svg viewBox="0 0 320 158" class="w-full h-[146px] select-none">
           <line x1="160" y1="30" x2="160" y2="60" stroke="#cbd5e1" stroke-width="1.6" />
           <line x1="160" y1="90" x2="62" y2="122" stroke="#93c5fd" stroke-width="1.6" />
           <line x1="160" y1="90" x2="160" y2="122" stroke="#059669" stroke-width="1.6" />
@@ -385,14 +411,33 @@
             {{ graphNode.asset }}
           </text>
           <rect x="10" y="122" width="102" height="28" rx="12" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.2" />
-          <text x="61" y="140" text-anchor="middle" font-size="11" font-weight="500" fill="#0369a1">影响班次/供水</text>
+          <text x="61" y="140" text-anchor="middle" font-size="10.5" font-weight="500" fill="#0369a1">{{ graphNode.standby }}</text>
           <rect x="118" y="122" width="84" height="28" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.2" />
-          <text x="160" y="140" text-anchor="middle" font-size="11" font-weight="600" fill="#059669">
+          <text x="160" y="140" text-anchor="middle" font-size="10.5" font-weight="600" fill="#059669">
             {{ graphNode.wo }}
           </text>
           <rect x="208" y="122" width="102" height="28" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.2" />
-          <text x="259" y="140" text-anchor="middle" font-size="11" font-weight="600" fill="#d97706">交接待办中</text>
+          <text x="259" y="140" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">{{ graphNode.todoLabel }}</text>
         </svg>
+        <div v-if="liveGraph && liveGraph.nodes.length > 0" class="flex flex-wrap gap-1 pt-1 border-t border-slate-100">
+          <span
+            v-for="n in liveGraph.nodes.slice(0, 6)"
+            :key="n.id"
+            class="text-[10px] px-2 py-0.5 rounded-full border"
+            :class="
+              n.category === 'rule'
+                ? 'bg-orange-50 text-orange-700 border-orange-200'
+                : n.category === 'experience'
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  : n.category === 'asset'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+            "
+            :title="n.subtitle"
+          >
+            {{ n.label }}
+          </span>
+        </div>
       </div>
 
       <!-- 实时审计留痕流 -->
@@ -473,7 +518,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import http, { extractIntercept, type ApiResponse } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
@@ -503,6 +548,7 @@ interface ChatMsg {
   id: number
   sender: 'user' | 'assistant'
   text: string
+  llmMeta?: { model: string; elapsedMs: number; totalTokens?: number; traceId?: string }
   blockedCard?: { policyCode: string; reason: string; detail: string; auditId: string }
   veteranExp?: { author: string; reuseCount: number; tip: string; savedDesc: string }
   kbRoute?: { kind: string; kbName: string; rules: { code: string; title: string; content: string }[] }
@@ -543,10 +589,25 @@ interface LocalAudit {
 const auth = useAuthStore()
 const router = useRouter()
 
+interface LiveGraphData {
+  nodes: { id: string; type: string; label: string; subtitle: string; status: string; category: string }[]
+  edges: { source: string; target: string; relation: string }[]
+  experiences: { experienceTitle: string; experienceContent: string; contributorName: string; reuseCount: number; savedMinutes: number }[]
+  pendingTodos: { todoCode: string; title: string; shiftName: string }[]
+}
+
 const incidents = ref<OntoRecord[]>([])
 const kbCatalog = ref<KbCatalogItem[]>([])
 const anchoredCode = ref<string | null>(null)
+const liveGraph = ref<LiveGraphData | null>(null)
 const inputText = ref('')
+const sendingChat = ref(false)
+const llmStatus = reactive({
+  configured: false,
+  fastModel: 'fast',
+  deepModel: 'deep',
+  baseUrl: ''
+})
 const chatContainer = ref<HTMLElement | null>(null)
 const paperModalOpen = ref(false)
 const messages = ref<ChatMsg[]>([])
@@ -574,19 +635,28 @@ const anchoredIncident = computed(
 
 const graphNode = computed(() => {
   const inc = anchoredIncident.value || filteredIncidents.value[0]
+  const g = liveGraph.value
+  const ruleNode = g?.nodes.find((n) => n.category === 'rule')
+  const assetNode = g?.nodes.find((n) => n.category === 'asset')
+  const todoCount = g?.pendingTodos?.length ?? 0
+
   if (!inc) {
     return {
       site: auth.currentUser?.depotName || '城西场站',
-      rule: auth.scenario === 'bus' ? 'RULE-SAFE-01' : 'RULE-WATER-07',
+      rule: ruleNode?.id || (auth.scenario === 'bus' ? 'RULE-SAFE-01' : 'RULE-WATER-07'),
       asset: auth.scenario === 'bus' ? '粤A·88210' : 'PUMP-N1-02',
-      wo: '待派单'
+      standby: assetNode?.label || '待查询备用资源',
+      wo: '待派单',
+      todoLabel: todoCount > 0 ? `交接待办(${todoCount})` : '无挂起待办'
     }
   }
   return {
     site: inc.depotName,
-    rule: inc.industryDomain === 'WATER' ? 'RULE-WATER-07' : 'RULE-SAFE-01',
+    rule: ruleNode?.id || (inc.industryDomain === 'WATER' ? 'RULE-WATER-07' : 'RULE-SAFE-01'),
     asset: String(inc.properties.assetCode || inc.instanceCode),
-    wo: inc.externalRefNo || '轻托管单'
+    standby: assetNode?.label || '同场站备用资源',
+    wo: inc.externalRefNo || '轻托管单',
+    todoLabel: todoCount > 0 ? `交接待办(${todoCount})` : '无挂起待办'
   }
 })
 
@@ -653,6 +723,53 @@ async function scrollToBottom() {
   }
 }
 
+async function loadLiveGraph(instanceCode?: string) {
+  const code = instanceCode || anchoredCode.value || filteredIncidents.value[0]?.instanceCode
+  if (!code) {
+    liveGraph.value = null
+    return
+  }
+  try {
+    const res = await http.get<ApiResponse<LiveGraphData>>(`/ontology/graph/${encodeURIComponent(code)}`)
+    liveGraph.value = res.data.data
+  } catch {
+    liveGraph.value = null
+  }
+}
+
+async function loadLlmStatus() {
+  try {
+    const res = await http.get<ApiResponse<{ configured: boolean; fastModel: string; deepModel: string; baseUrl: string }>>(
+      '/agent/llm/status'
+    )
+    llmStatus.configured = !!res.data.data.configured
+    llmStatus.fastModel = res.data.data.fastModel || 'fast'
+    llmStatus.deepModel = res.data.data.deepModel || 'deep'
+    llmStatus.baseUrl = res.data.data.baseUrl || ''
+  } catch {
+    llmStatus.configured = false
+  }
+}
+
+async function pingLlmNow() {
+  try {
+    auth.showToast('正在向公司大模型发送连通性测试...', 'info')
+    const res = await http.post<ApiResponse<{ success: boolean; model: string; reply: string; elapsedMs: number }>>(
+      '/agent/llm/ping',
+      {}
+    )
+    const d = res.data.data
+    if (d.success) {
+      llmStatus.configured = true
+      auth.showToast(`连通成功（${d.model} · ${d.elapsedMs}ms）：${d.reply.slice(0, 32)}`, 'success')
+    } else {
+      auth.showToast('模型暂不可达，已启用离线确定性兜底模式', 'amber')
+    }
+  } catch {
+    auth.showToast('连通性探测失败，请检查后端服务', 'danger')
+  }
+}
+
 async function loadWorkspaceData() {
   try {
     const [incRes, kbRes] = await Promise.all([
@@ -662,6 +779,7 @@ async function loadWorkspaceData() {
     incidents.value = incRes.data.data.records || []
     kbCatalog.value = kbRes.data.data || []
     auth.totalKbCount = kbCatalog.value.length || 5
+    await Promise.all([loadLlmStatus(), loadLiveGraph()])
   } catch {
     // ignore if backend offline
   }
@@ -673,24 +791,33 @@ function resetWelcomeMessage() {
     {
       id: msgSeq++,
       sender: 'assistant',
-      text: `您好，<strong>${u?.displayName || '同事'}</strong>（${u?.roleName || ''} · ${u?.depotName || ''}）。我已加载您的四维权限上下文：点击左侧事件可立即展开<strong>配置化双方案沙盘 + 动态表单</strong>，或点击上方快捷按钮体验后端真实<strong>四维越权红牌拦截</strong>。`
+      text: `您好，<strong>${u?.displayName || '同事'}</strong>（${u?.roleName || ''} · ${u?.depotName || ''}）。我已接通公司大模型并加载您的四维权限上下文：直接在下方输入「你好」或业务问题即可与我实时对话；点击左侧事件可同步展开右侧<strong>真实白泽图谱</strong>与沙盘卡片。`
     }
   ]
 }
 
-function anchorIncidentAndAnalyze(inc: OntoRecord) {
+async function anchorIncidentAndAnalyze(inc: OntoRecord) {
   anchoredCode.value = inc.instanceCode
+  await loadLiveGraph(inc.instanceCode)
   const asset = String(inc.properties.assetCode || inc.instanceCode)
+  const realExp = liveGraph.value?.experiences?.[0]
   messages.value.push({
     id: msgSeq++,
     sender: 'assistant',
     text: `已自动锚定 <strong>${inc.depotName} · ${asset}</strong>（${inc.title}），已完成首轮本体关联、规章校验与双方案量化比选：`,
-    veteranExp: {
-      author: '李师傅（20年电控老师傅）',
-      reuseCount: 14,
-      tip: '雨天高压互锁误报优先断低压总闸等 90 秒，复检后舱 MSD 开关与橙色高压插件密封胶圈，80% 无需拖车回总厂。',
-      savedDesc: '单次平均省时 2.5 小时 · 减少拖车成本 800 元'
-    },
+    veteranExp: realExp
+      ? {
+          author: realExp.contributorName,
+          reuseCount: realExp.reuseCount,
+          tip: realExp.experienceContent,
+          savedDesc: `已从 PostgreSQL 白泽图本体挂载 · 单次平均省时 ${realExp.savedMinutes} 分钟`
+        }
+      : {
+          author: '李师傅（20年电控老师傅）',
+          reuseCount: 14,
+          tip: '雨天高压互锁误报优先断低压总闸等 90 秒，复检后舱 MSD 开关与橙色高压插件密封胶圈，80% 无需拖车回总厂。',
+          savedDesc: '单次平均省时 2.5 小时 · 减少拖车成本 800 元'
+        },
     kbRoute: {
       kind: 'RULES',
       kbName: '公交运营安全与调度库',
@@ -951,18 +1078,77 @@ async function handlePromptClick(q: QuickPrompt) {
   }
 }
 
-function handleFreeSend() {
+async function handleFreeSend() {
   const txt = inputText.value.trim()
-  if (!txt) return
+  if (!txt || sendingChat.value) return
   inputText.value = ''
-  if (txt.includes('财务') || txt.includes('招采')) {
-    handlePromptClick({ label: '', kind: 'deny_kb', text: txt })
-  } else if (txt.includes('城东')) {
-    handlePromptClick({ label: '', kind: 'deny_depot', text: txt })
-  } else if (txt.includes('请假') || txt.includes('年假') || txt.includes('OA')) {
-    handlePromptClick({ label: '', kind: 'oa', text: txt })
-  } else {
-    handlePromptClick({ label: '', kind: 'sim', text: txt })
+
+  messages.value.push({ id: msgSeq++, sender: 'user', text: txt })
+  const pendingId = msgSeq++
+  messages.value.push({
+    id: pendingId,
+    sender: 'assistant',
+    text: '⏳ 正在调用模型思考...'
+  })
+  await scrollToBottom()
+
+  sendingChat.value = true
+  try {
+    const res = await http.post<ApiResponse<{
+      reply: string
+      model: string
+      llmUsed: boolean
+      elapsedMs: number
+      totalTokens: number
+      traceId: string
+    }>>('/agent/chat', {
+      message: txt
+    })
+    const d = res.data.data
+    const idx = messages.value.findIndex((m) => m.id === pendingId)
+    if (idx !== -1) {
+      messages.value[idx] = {
+        id: pendingId,
+        sender: 'assistant',
+        text: d.reply,
+        llmMeta: {
+          model: d.model,
+          elapsedMs: d.elapsedMs,
+          totalTokens: d.totalTokens,
+          traceId: d.traceId
+        }
+      }
+    }
+    pushAudit('QUERY_TRACE', d.traceId || 'TRC-CHAT', `智能对话（${d.model}，${d.elapsedMs}ms）：${txt.slice(0, 26)}`)
+  } catch (err) {
+    const idx = messages.value.findIndex((m) => m.id === pendingId)
+    const intercept = extractIntercept(err)
+    if (intercept) {
+      auth.setIntercept(intercept)
+      const blockedMsg: ChatMsg = {
+        id: pendingId,
+        sender: 'assistant',
+        text: '',
+        blockedCard: {
+          policyCode: intercept.code,
+          reason: intercept.message,
+          detail: intercept.dimension || '四维权限网关拦截',
+          auditId: intercept.traceId || 'TRC-DENY'
+        }
+      }
+      if (idx !== -1) messages.value[idx] = blockedMsg
+      else messages.value.push(blockedMsg)
+      pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
+    } else if (idx !== -1) {
+      messages.value[idx] = {
+        id: pendingId,
+        sender: 'assistant',
+        text: '调用后端对话接口失败，请确认 Spring Boot 后端服务（端口 18080）已启动。'
+      }
+    }
+  } finally {
+    sendingChat.value = false
+    await scrollToBottom()
   }
 }
 

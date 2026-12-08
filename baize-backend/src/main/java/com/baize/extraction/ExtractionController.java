@@ -5,50 +5,74 @@ import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContext;
 import com.baize.security.UserContextHolder;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 萃取工作台接口（仅数智配置管理员赵工可见，后端强制校验菜单与角色权）。
+ * 萃取工作台全链路接口（仅数智配置管理员可见，后端强制校验菜单权）。
  */
 @RestController
 @RequestMapping("/api/extraction")
 @RequiredArgsConstructor
 public class ExtractionController {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final ExtractionService extractionService;
     private final FourDimPermissionGuard permissionGuard;
+
+    @GetMapping("/presets")
+    public ApiResponse<List<Map<String, Object>>> presets() {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.listPresets());
+    }
+
+    @PostMapping("/upload-excel")
+    public ApiResponse<Map<String, Object>> uploadExcel(@RequestParam("file") MultipartFile file) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.inspectUploadedExcel(file, ctx));
+    }
+
+    @PostMapping("/extract")
+    public ApiResponse<Map<String, Object>> extract(@RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.extractFourInOneDraft(body, ctx));
+    }
 
     @GetMapping("/drafts")
     public ApiResponse<List<Map<String, Object>>> listDrafts() {
         UserContext ctx = UserContextHolder.require();
         permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.listDrafts());
+    }
 
-        List<Map<String, Object>> drafts = jdbcTemplate.query(
-                """
-                SELECT draft_code, draft_title, industry_domain, source_materials::text AS source_materials,
-                       impact_scan_result::text AS impact_scan_result, status, created_by
-                FROM extraction_draft
-                ORDER BY id DESC
-                """,
-                (rs, rowNum) -> {
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("draftCode", rs.getString("draft_code"));
-                    row.put("draftTitle", rs.getString("draft_title"));
-                    row.put("industryDomain", rs.getString("industry_domain"));
-                    row.put("sourceMaterials", rs.getString("source_materials"));
-                    row.put("impactScanResult", rs.getString("impact_scan_result"));
-                    row.put("status", rs.getString("status"));
-                    row.put("createdBy", rs.getString("created_by"));
-                    return row;
-                }
-        );
-        return ApiResponse.ok(drafts);
+    @PutMapping("/drafts/{draftCode}")
+    public ApiResponse<Map<String, Object>> updateDraft(
+            @PathVariable String draftCode,
+            @RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.updateDraft(draftCode, body, ctx));
+    }
+
+    @PostMapping("/drafts/{draftCode}/impact-scan")
+    public ApiResponse<Map<String, Object>> impactScan(
+            @PathVariable String draftCode,
+            @RequestBody(required = false) Map<String, String> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        String overrideSpel = body != null ? body.get("spelExpression") : null;
+        return ApiResponse.ok(extractionService.runImpactScan(draftCode, overrideSpel, ctx));
+    }
+
+    @PostMapping("/drafts/{draftCode}/publish")
+    public ApiResponse<Map<String, Object>> publishDraft(@PathVariable String draftCode) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        return ApiResponse.ok(extractionService.publishDraft(draftCode, ctx));
     }
 }
