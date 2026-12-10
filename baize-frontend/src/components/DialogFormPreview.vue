@@ -1,64 +1,110 @@
 <template>
-  <div class="rounded-[18px] border border-slate-200/80 bg-gradient-to-br from-[#F4F8FF]/95 via-white/95 to-[#F8FAFC]/95 shadow-inner flex flex-col overflow-hidden">
+  <div class="bz-surface bg-slate-50/70 flex flex-col overflow-hidden">
     <!-- Simulated Chat Window Header -->
-    <div class="px-3.5 py-2.5 bg-white/85 border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-2">
-        <span class="w-2 h-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-400/50"></span>
-        <span class="text-[12px] font-semibold text-slate-800">💬 白泽对话框 · 实时加载预览</span>
-        <span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 font-medium">
-          {{ modeLabel }}
-        </span>
+    <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+        <span class="text-[12.5px] font-semibold text-slate-900">白泽对话框 · 实时预览</span>
+        <span class="bz-tag text-[10.5px]">{{ modeLabel }}</span>
       </div>
 
       <!-- Role Perspective Switcher (for Ontology 3-layer projection preview) -->
-      <div v-if="mode === 'ontology'" class="flex items-center gap-1 flex-wrap">
-        <span class="text-[10.5px] text-slate-400 mr-0.5">视角：</span>
+      <div v-if="mode === 'ontology'" class="bz-segmented text-[10.5px]">
         <button
           v-for="r in previewRoles"
           :key="r.code"
           type="button"
-          class="px-2 py-0.5 rounded-full text-[10.5px] font-medium transition border"
-          :class="
-            selectedRole === r.code
-              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-              : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
-          "
+          class="bz-seg-btn px-2 py-0.5"
+          :class="{ active: selectedRole === r.code }"
           @click="selectedRole = r.code"
         >
           {{ r.label }}
         </button>
       </div>
-      <span v-else class="text-[10.5px] text-slate-400">随左侧编排实时渲染</span>
+      <span v-else class="text-[11px] text-slate-400">随编排实时渲染</span>
     </div>
 
     <!-- JSON Syntax Warning Banner (non-blocking) -->
-    <div v-if="parseError" class="mx-3.5 mt-3 rounded-[10px] bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-800">
-      ⚠️ JSON 正在编辑中（暂未闭合）：{{ parseError }}
+    <div v-if="parseError" class="mx-4 mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-800">
+      JSON 正在编辑中（暂未闭合）：{{ parseError }}
     </div>
 
     <!-- Simulated Dialog Stream -->
-    <div class="p-3.5 space-y-3 overflow-y-auto flex-1">
+    <div class="p-4 space-y-3 overflow-y-auto flex-1">
       <!-- Simulated User Trigger Bubble -->
       <div class="flex justify-end">
-        <div class="max-w-[85%] rounded-[15px] rounded-tr-[5px] bg-gradient-to-br from-[#0071E3] to-[#2563EB] text-white px-3.5 py-2 text-[12px] shadow-sm">
+        <div class="max-w-[85%] rounded-lg rounded-tr-sm bg-blue-700 text-white px-3.5 py-2 text-[12px]">
           {{ simulatedUserPrompt }}
         </div>
       </div>
 
       <!-- Assistant Bubble Intro -->
-      <div class="glass-card p-3 text-[12px] text-slate-700 space-y-2 bg-white/90">
+      <div class="bz-card p-3 text-[12px] text-slate-700 space-y-2">
         <div class="leading-relaxed" v-html="simulatedAssistantIntro"></div>
+
+        <!-- Ontology AI Semantic Routing Preview Strip -->
+        <div
+          v-if="mode === 'ontology'"
+          class="rounded-lg border px-2.5 py-2 space-y-1.5"
+          :class="
+            ontologySemanticReady
+              ? 'bg-slate-50 border-slate-200'
+              : 'bg-amber-50/70 border-amber-200'
+          "
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+              <span
+                class="w-1.5 h-1.5 rounded-full"
+                :class="ontologySemanticReady ? 'bg-emerald-500' : 'bg-amber-500'"
+              ></span>
+              AI 语义路由元数据
+            </span>
+            <span class="text-[10.5px] font-medium" :class="ontologySemanticReady ? 'text-emerald-700' : 'text-amber-700'">
+              {{ ontologySemanticReady ? '可被自然语言识别' : '待补全场景描述或口语别名' }}
+            </span>
+          </div>
+          <p v-if="ontologyData?.sceneDescription" class="text-[11px] text-slate-600 leading-relaxed">
+            {{ ontologyData.sceneDescription }}
+          </p>
+          <div v-if="(ontologyData?.aliases || []).length > 0" class="flex flex-wrap gap-1">
+            <span
+              v-for="alias in ontologyData?.aliases || []"
+              :key="alias"
+              class="bz-tag text-[10px]"
+            >
+              {{ alias }}
+            </span>
+          </div>
+        </div>
+
+        <!-- Action Trigger Intents Preview Strip -->
+        <div
+          v-if="mode === 'action' && (actionData?.triggerIntents || []).length > 0"
+          class="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 space-y-1"
+        >
+          <div class="text-[11px] font-semibold text-slate-700">自然语言触发意图短语</div>
+          <div class="flex flex-wrap gap-1">
+            <span
+              v-for="intent in actionData?.triggerIntents || []"
+              :key="intent"
+              class="bz-tag text-[10px]"
+            >
+              {{ intent }}
+            </span>
+          </div>
+        </div>
 
         <!-- Mandatory Rules Alert Strip (when bound rules exist) -->
         <div v-if="boundRules.length > 0" class="glass-rule p-2.5 space-y-1">
           <div class="flex flex-wrap items-center gap-1.5">
-            <span class="rule-badge">⚖️ 必须遵守 · 规章 RULES</span>
+            <span class="rule-badge">合规红线 RULES</span>
             <span
               v-for="rc in boundRules"
               :key="rc"
               class="rule-inline-tag"
             >
-              ⚖️ {{ rc }}
+              {{ rc }}
             </span>
           </div>
           <div class="text-[11px] text-orange-900/85">
@@ -72,7 +118,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5">
             <span class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
-              📊 配置化沙盘推演 · 决策前量化比选
+              配置化沙盘推演 · 决策前量化比选
             </span>
             <span class="text-[10.5px] font-mono text-slate-400">{{ simCode }}</span>
           </div>
@@ -127,8 +173,8 @@
               >
                 {{
                   plan.checkRules && plan.checkRules.length > 0
-                    ? `✓ 绑定红线校验：${plan.checkRules.join('、')}`
-                    : '⚠️ 备选降级方案（需同步运营备案）'
+                    ? `已绑定红线校验：${plan.checkRules.join('、')}`
+                    : '备选降级方案（需同步运营备案）'
                 }}
               </div>
             </div>
@@ -150,26 +196,21 @@
       </div>
 
       <!-- DYNAMIC FORM CARD (shown in ALL 3 modes: ontology / action / simulation) -->
-      <div class="glass-card border-blue-200/80 p-3.5 space-y-3 bg-white/95 shadow-sm">
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+      <div class="bz-card p-3.5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
           <div>
             <div class="text-[13px] font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
               <span>{{ formTitle }}</span>
-              <span
-                v-if="mode === 'simulation'"
-                class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium"
-              >
-                沙盘联动表单
-              </span>
+              <span v-if="mode === 'simulation'" class="bz-tag bz-tag-accent">沙盘联动</span>
             </div>
-            <div class="text-[11px] text-slate-400 mt-0.5">
+            <div class="text-[11px] text-slate-500 mt-0.5">
               目标写回：{{ targetSystemLabel }}
-              <span v-if="mode === 'ontology'" class="ml-1.5 text-blue-600">
-                · 当前角色可见 {{ previewFields.length }}/{{ totalFieldCount }} 个字段
+              <span v-if="mode === 'ontology'" class="ml-1.5 text-slate-700 font-medium tabular">
+                · 当前角色可见 {{ previewFields.length }}/{{ totalFieldCount }} 字段
               </span>
             </div>
           </div>
-          <span v-if="boundRules.length > 0" class="rule-badge">⚖️ 已绑定 {{ boundRules[0] }}</span>
+          <span v-if="boundRules.length > 0" class="rule-badge">{{ boundRules[0] }}</span>
         </div>
 
         <!-- L3 Process Optimization Pills (when configured on Action) -->
@@ -177,7 +218,7 @@
           <span
             v-for="b in processBadges"
             :key="b"
-            class="text-[10.5px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium"
+            class="bz-tag bz-tag-status-ok"
           >
             {{ b }}
           </span>
@@ -192,8 +233,8 @@
                 {{ f.label }}
               </span>
               <span
-                class="text-[9.5px] px-1.5 py-0.2 rounded shrink-0"
-                :class="f.tagTone === 'rule' ? 'bg-orange-50 text-orange-700 font-semibold' : f.tagTone === 'sim' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-blue-50 text-blue-600'"
+                class="text-[10px] px-1.5 py-0.2 rounded shrink-0"
+                :class="f.tagTone === 'rule' ? 'bg-red-50 text-red-700 font-medium' : f.tagTone === 'sim' ? 'bg-blue-50 text-blue-700 font-medium' : 'bg-slate-100 text-slate-500'"
               >
                 {{ f.tag }}
               </span>
@@ -202,37 +243,37 @@
               type="text"
               :value="f.sampleValue"
               readonly
-              class="apple-input w-full px-2.5 py-1.5 text-[12px] bg-slate-50/75 text-slate-700"
+              class="bz-input w-full px-2.5 py-1.5 text-[12px] bg-slate-50 text-slate-700"
             />
           </div>
         </div>
-        <div v-else class="rounded-[10px] border border-dashed border-slate-200 p-4 text-center text-[11.5px] text-slate-400">
-          暂无字段定义，请在左侧配置 <code>fieldSchema</code> 或 <code>formSchema.fields</code>，此处将实时生成对话框表单。
+        <div v-else class="rounded-lg border border-dashed border-slate-200 p-4 text-center text-[11.5px] text-slate-400">
+          暂无字段定义，配置 <code>fieldSchema</code> 或 <code>formSchema.fields</code> 后将实时生成表单预览。
         </div>
 
         <!-- Role Authorized Actions (Ontology mode) -->
         <div v-if="mode === 'ontology' && roleAuthorizedActions.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
-          <span class="text-[10.5px] text-slate-400">该角色授权按钮：</span>
+          <span class="text-[11px] text-slate-400">角色授权 Action：</span>
           <span
             v-for="act in roleAuthorizedActions"
             :key="act"
-            class="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
+            class="bz-tag font-mono text-[10.5px]"
           >
             {{ act }}
           </span>
         </div>
 
         <!-- Footer: Security Notice + Simulated Action Button -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          <span class="text-[10.5px] text-slate-400">
-            🔒 {{ sodNotice }}
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+          <span class="text-[11px] text-slate-400">
+            {{ sodNotice }}
           </span>
           <button
             type="button"
-            class="apple-btn-primary px-3.5 py-1.5 text-[11.5px] font-medium"
+            class="bz-btn-primary h-7 px-3 text-[11.5px]"
             @click="triggerDemoSubmit"
           >
-            {{ demoSubmitted ? '✓ 模拟校验通过（点此重置）' : '确认并写回系统（模拟预览）' }}
+            {{ demoSubmitted ? '✓ 模拟校验通过（重置）' : '确认并写回（模拟预览）' }}
           </button>
         </div>
 
@@ -255,6 +296,9 @@ export interface FieldDef {
   label?: string
   required?: boolean
   type?: string
+  searchable?: boolean
+  unit?: string
+  enumValues?: { value: string; label: string }[]
   defaultValue?: string
 }
 
@@ -263,6 +307,8 @@ export interface OntologyPreviewInput {
   typeName?: string
   industryDomain?: string
   adapterMode?: string
+  sceneDescription?: string
+  aliases?: string[]
   fieldSchema?: FieldDef[]
   roleViewConfig?: Record<string, { visibleFields?: string[]; actions?: string[] }>
 }
@@ -272,6 +318,8 @@ export interface ActionPreviewInput {
   actionName?: string
   targetObjectType?: string
   adapterMode?: string
+  sceneDescription?: string
+  triggerIntents?: string[]
   formSchema?: { fields?: FieldDef[] }
   boundRuleCodes?: string[]
   processRuleConfig?: Record<string, unknown>
@@ -358,9 +406,19 @@ const modeLabel = computed(() => {
   return '动态表单 Schema 预览'
 })
 
+const ontologySemanticReady = computed(() => {
+  const desc = (props.ontologyData?.sceneDescription || '').trim()
+  const aliases = props.ontologyData?.aliases || []
+  return desc.length > 0 && aliases.length > 0
+})
+
 const simulatedUserPrompt = computed(() => {
   if (props.mode === 'ontology') {
+    const aliases = props.ontologyData?.aliases || []
     const name = props.ontologyData?.typeName || props.ontologyData?.typeCode || '业务对象'
+    if (aliases.length > 0) {
+      return `帮我查一下「${aliases[0]}」（${name}）相关的最新记录与处置状态`
+    }
     return `帮我查看并办理「${name}」相关工单台账`
   }
   if (props.mode === 'simulation') {
@@ -368,6 +426,10 @@ const simulatedUserPrompt = computed(() => {
     return isWater
       ? '北一泵站出口压力骤降告警，给我双方案对比并准备抢修派单'
       : '早高峰车辆突发告警停运，给我两套处置方案量化对比并准备派单'
+  }
+  const intents = props.actionData?.triggerIntents || []
+  if (intents.length > 0) {
+    return `请帮我「${intents[0]}」，并自动核对规章预填表单`
   }
   const actName = props.actionData?.actionName || props.actionData?.actionCode || '业务表单'
   return `请帮我发起「${actName}」并预填相关字段`
@@ -430,9 +492,9 @@ const processBadges = computed<string[]>(() => {
         : undefined
   if (!cfg) return []
   const badges: string[] = []
-  if (cfg.greenChannelEnabled) badges.push('⚡ L3 合规绿通直通（0秒审批）')
-  if (cfg.parallelSpareLock) badges.push('🔗 L3 串联改并联（派单同步预锁备件）')
-  if (cfg.abRoleTransfer) badges.push('🔄 L3 AB 角超时自动转办')
+  if (cfg.greenChannelEnabled) badges.push('L3 合规绿通直通（0秒审批）')
+  if (cfg.parallelSpareLock) badges.push('L3 串联改并联（派单同步预锁备件）')
+  if (cfg.abRoleTransfer) badges.push('L3 AB 角超时自动转办')
   return badges
 })
 
@@ -473,11 +535,16 @@ const previewFields = computed(() => {
 
     return filtered.map((f) => {
       const key = String(f.key || f.name || 'field')
+      const typeTag = f.type
+        ? `${f.type}${f.unit ? ` · ${f.unit}` : ''}${f.searchable ? ' · 可查' : ''}`
+        : Array.isArray(roleVisible) && roleVisible.length > 0
+          ? '三层投影可见'
+          : '本体字段'
       return {
         key,
         label: f.label || key,
         required: !!f.required,
-        tag: Array.isArray(roleVisible) && roleVisible.length > 0 ? '三层投影可见' : '本体字段',
+        tag: typeTag,
         tagTone: 'default' as const,
         sampleValue: inferSampleValue(key, f.label || key, props.ontologyData?.industryDomain)
       }
@@ -496,7 +563,7 @@ const previewFields = computed(() => {
         key,
         label: f.label || key,
         required: !!f.required,
-        tag: isRuleField && boundRules.value.length > 0 ? `⚖️ ${boundRules.value[0]}` : f.required ? '智能预填' : '选填',
+        tag: isRuleField && boundRules.value.length > 0 ? boundRules.value[0] : f.required ? '智能预填' : '选填',
         tagTone: isRuleField && boundRules.value.length > 0 ? ('rule' as const) : ('default' as const),
         sampleValue: f.defaultValue || inferSampleValue(key, f.label || key)
       }

@@ -6,8 +6,13 @@ import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContext;
 import com.baize.security.UserContextHolder;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,23 +27,67 @@ import java.util.Map;
 public class OntologyController {
 
     private final OntologyKernelService kernelService;
+    private final ConnectorConfigService connectorConfigService;
     private final FourDimPermissionGuard permissionGuard;
 
     // -------------------------------------------------------------------------
-    // 1. 多源连接器 & 双模适配器切换
+    // 1. 双模数据接入底座（模式一：外部系统接口与接入文档 ｜ 模式二：未建设系统轻托管建模）
     // -------------------------------------------------------------------------
 
     @GetMapping("/connectors")
     public ApiResponse<Map<String, Object>> listConnectors() {
         UserContextHolder.require();
-        return ApiResponse.ok(kernelService.listConnectors());
+        return ApiResponse.ok(connectorConfigService.getDualModeOverview());
+    }
+
+    @PostMapping("/connectors")
+    public ApiResponse<Map<String, Object>> createConnector(@RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(connectorConfigService.upsertConnector(body, ctx));
+    }
+
+    @PutMapping("/connectors/{connectorCode}")
+    public ApiResponse<Map<String, Object>> updateConnector(
+            @PathVariable String connectorCode,
+            @RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        Map<String, Object> merged = new LinkedHashMap<>(body);
+        merged.put("connectorCode", connectorCode);
+        return ApiResponse.ok(connectorConfigService.upsertConnector(merged, ctx));
+    }
+
+    @DeleteMapping("/connectors/{connectorCode}")
+    public ApiResponse<Map<String, Object>> deleteConnector(@PathVariable String connectorCode) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(connectorConfigService.deleteConnector(connectorCode, ctx));
     }
 
     @PostMapping("/connectors/probe")
     public ApiResponse<Map<String, Object>> probeConnector(@RequestBody Map<String, String> body) {
         UserContextHolder.require();
-        String code = body.getOrDefault("connectorCode", "CONN_HOSTED_PG");
-        return ApiResponse.ok(kernelService.probeConnector(code));
+        String code = body.getOrDefault("connectorCode", "CONN_OA_LEAVE");
+        return ApiResponse.ok(connectorConfigService.probeConnector(code));
+    }
+
+    @GetMapping("/connectors/{connectorCode}/doc")
+    public ApiResponse<Map<String, Object>> getConnectorIntegrationDoc(@PathVariable String connectorCode) {
+        UserContextHolder.require();
+        return ApiResponse.ok(connectorConfigService.generateIntegrationDoc(connectorCode));
+    }
+
+    @GetMapping("/hosted/{typeCode}/excel-template")
+    public ResponseEntity<byte[]> downloadHostedExcelTemplate(@PathVariable String typeCode) {
+        UserContextHolder.require();
+        byte[] bytes = connectorConfigService.exportHostedExcelTemplate(typeCode);
+        String filename = URLEncoder.encode("白泽轻托管标准采集模板-" + typeCode + ".xlsx", StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
     }
 
     @PutMapping("/types/{typeCode}/adapter-mode")
@@ -80,6 +129,47 @@ public class OntologyController {
         Map<String, Object> merged = new LinkedHashMap<>(body);
         merged.put("typeCode", typeCode);
         return ApiResponse.ok(kernelService.upsertObjectType(merged, ctx));
+    }
+
+    // -------------------------------------------------------------------------
+    // 2.5 显式本体关系元模型（onto_link_type）与 AI 语义路由目录
+    // -------------------------------------------------------------------------
+
+    @GetMapping("/links")
+    public ApiResponse<List<Map<String, Object>>> listLinkTypes() {
+        UserContextHolder.require();
+        return ApiResponse.ok(kernelService.listLinkTypes());
+    }
+
+    @PostMapping("/links")
+    public ApiResponse<Map<String, Object>> createLinkType(@RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.upsertLinkType(body, ctx));
+    }
+
+    @PutMapping("/links/{linkCode}")
+    public ApiResponse<Map<String, Object>> updateLinkType(
+            @PathVariable String linkCode,
+            @RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        Map<String, Object> merged = new LinkedHashMap<>(body);
+        merged.put("linkCode", linkCode);
+        return ApiResponse.ok(kernelService.upsertLinkType(merged, ctx));
+    }
+
+    @DeleteMapping("/links/{linkCode}")
+    public ApiResponse<Map<String, Object>> deleteLinkType(@PathVariable String linkCode) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.deleteLinkType(linkCode, ctx));
+    }
+
+    @GetMapping("/agent-catalog")
+    public ApiResponse<Map<String, Object>> getAgentSemanticCatalog() {
+        UserContext ctx = UserContextHolder.require();
+        return ApiResponse.ok(kernelService.buildAgentSemanticCatalog(ctx));
     }
 
     // -------------------------------------------------------------------------

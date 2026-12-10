@@ -25,14 +25,14 @@
           class="glass-pill px-3 py-1 font-semibold text-rose-700 hover:bg-rose-50 border-rose-200 transition"
           @click="loadInstances('DEPOT_EAST')"
         >
-          🛡️ 测跨场站查城东
+          测跨场站查城东
         </button>
         <button
           type="button"
           class="glass-pill px-3 py-1 font-semibold text-emerald-700 hover:bg-emerald-50 border-emerald-200 transition"
           @click="exportCsv"
         >
-          📊 导出标准 Excel 台账
+          导出标准 Excel 台账
         </button>
       </div>
     </div>
@@ -52,7 +52,7 @@
         </div>
       </div>
       <div class="glass-card p-4 border-amber-200/80 bg-amber-50/40">
-        <div class="text-[12px] text-amber-800 font-medium">🟠 交接班挂起待办</div>
+        <div class="text-[12px] text-amber-800 font-medium">交接班挂起待办</div>
         <div class="text-[24px] font-semibold text-amber-700 tabular mt-1">{{ auth.handoverCount }}</div>
       </div>
       <div class="glass-card p-4">

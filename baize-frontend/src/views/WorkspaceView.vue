@@ -73,10 +73,10 @@
               <span class="truncate">{{ kb.kbName }}</span>
             </span>
             <span v-if="kb.authorized && kb.docType === 'RULES'" class="text-[10px] font-bold text-orange-600 shrink-0">
-              ⚖️Rules
+              Rules
             </span>
             <span v-else-if="kb.authorized" class="text-[10px] text-blue-600 shrink-0">SOP</span>
-            <span v-else class="text-[10px] text-slate-400 shrink-0">🔒未授权</span>
+            <span v-else class="text-[10px] text-slate-400 shrink-0">未授权</span>
           </div>
         </div>
       </div>
@@ -171,7 +171,7 @@
               <div class="whitespace-pre-wrap leading-relaxed" v-html="m.text"></div>
               <div v-if="m.llmMeta" class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[10.5px] text-slate-400 font-mono">
                 <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">
-                  🤖 {{ m.llmMeta.model }}
+                  模型 {{ m.llmMeta.model }}
                 </span>
                 <span>耗时 {{ m.llmMeta.elapsedMs }}ms</span>
                 <span v-if="m.llmMeta.totalTokens">Tokens {{ m.llmMeta.totalTokens }}</span>
@@ -185,14 +185,14 @@
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="text-[11.5px] font-semibold text-indigo-800">
-                    👨‍🔧 老师傅实战经验提示（已挂载至本体节点）
+                    老师傅实战经验提示（已挂载至本体节点）
                   </span>
                   <span class="text-[10.5px] px-2 py-0.5 rounded-full bg-white/90 border border-indigo-200/80 text-indigo-700 font-medium">
                     {{ m.veteranExp.author }} · 复用 {{ m.veteranExp.reuseCount }} 次
                   </span>
                 </div>
                 <p class="text-[12px] text-slate-700 leading-relaxed">{{ m.veteranExp.tip }}</p>
-                <div class="text-[11px] text-indigo-600 font-medium">✨ 实战成效：{{ m.veteranExp.savedDesc }}</div>
+                <div class="text-[11px] text-indigo-600 font-medium">实战成效：{{ m.veteranExp.savedDesc }}</div>
               </div>
 
               <!-- 自主路由知识库 & 强制 RULES -->
@@ -203,9 +203,9 @@
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
-                    <span v-if="m.kbRoute.kind === 'RULES'" class="rule-badge">⚖️ 必须遵守 · 规章 RULES</span>
+                    <span v-if="m.kbRoute.kind === 'RULES'" class="rule-badge">必须遵守 · 规章 RULES</span>
                     <span v-else class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
-                      📘 参考业务知识
+                      参考业务知识
                     </span>
                     <span class="text-[12px] font-semibold text-slate-800">自主路由命中：{{ m.kbRoute.kbName }}</span>
                   </div>
@@ -217,7 +217,7 @@
                   :class="m.kbRoute.kind === 'RULES' ? 'border-orange-200/90' : 'border-blue-200/70'"
                 >
                   <div class="flex items-center gap-1.5 font-semibold text-[12.5px] text-orange-900">
-                    <span class="rule-inline-tag">⚖️ {{ r.code }}</span>
+                    <span class="rule-inline-tag">{{ r.code }}</span>
                     <span>{{ r.title }}</span>
                   </div>
                   <p class="text-[12px] text-slate-700 leading-relaxed">{{ r.content }}</p>
@@ -230,7 +230,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
-                    📊 配置化沙盘推演 · 决策前量化比选
+                    配置化沙盘推演 · 决策前量化比选
                   </span>
                   <span class="text-[11px] font-mono text-slate-400">{{ m.simCard.configCode }}</span>
                 </div>
@@ -312,7 +312,7 @@
                     <div class="text-[13.5px] font-semibold text-slate-900">{{ m.formCard.title }}</div>
                     <div class="text-[11px] text-slate-400">动态表单推送 · 目标系统：{{ m.formCard.targetSystem }}</div>
                   </div>
-                  <span v-if="m.formCard.boundRuleCode" class="rule-badge">⚖️ 已绑定 {{ m.formCard.boundRuleCode }}</span>
+                  <span v-if="m.formCard.boundRuleCode" class="rule-badge">已绑定 {{ m.formCard.boundRuleCode }}</span>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2.5">
@@ -331,7 +331,7 @@
                 </div>
 
                 <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <span class="text-[11px] text-slate-400">🔒 提交时触发后端四维二次鉴权与 SoD 校验</span>
+                  <span class="text-[11px] text-slate-400">提交时触发后端四维二次鉴权与 SoD 校验</span>
                   <button
                     type="button"
                     class="apple-btn-primary px-4 py-1.5 text-[12.5px] font-medium"
@@ -355,7 +355,7 @@
             title="无数字化基层拍纸质巡检单/交接本直转动态表单"
             @click="paperModalOpen = true"
           >
-            <span>📷</span><span>拍纸质单</span>
+            <span>拍纸质单</span>
           </button>
           <input
             v-model="inputText"
@@ -404,7 +404,7 @@
           </text>
           <rect x="208" y="6" width="106" height="25" rx="12.5" fill="#fff7ed" stroke="#fb923c" stroke-width="1.2" />
           <text x="261" y="22.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#c2410c">
-            ⚖️ {{ graphNode.rule }}
+            {{ graphNode.rule }}
           </text>
           <rect x="78" y="60" width="164" height="32" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5" />
           <text x="160" y="80" text-anchor="middle" font-size="12" font-weight="600" fill="#1d4ed8">
@@ -489,7 +489,7 @@
       <div class="flex items-center justify-between pb-3 border-b border-slate-200/80">
         <div>
           <span class="text-[11px] font-semibold text-blue-700">无数字化基层极简采集 · 多模态视觉识别</span>
-          <h3 class="text-[15.5px] font-semibold text-slate-900">📷 拍纸质巡检单 / 交接本直转动态表单</h3>
+          <h3 class="text-[15.5px] font-semibold text-slate-900">拍纸质巡检单 / 交接本直转动态表单</h3>
         </div>
         <button
           type="button"
@@ -673,19 +673,19 @@ const quickPrompts = computed<QuickPrompt[]>(() => {
   const role = auth.currentUser?.roleCode
   if (role === 'GROUP_SUPERVISOR') {
     return [
-      { label: '⚖️ 查授权制度：财务招采红线', kind: 'deny_kb', text: '查一下集团财务招采大额审批红线制度', rule: true },
-      { label: '🛡️ 测越权(SoD)：替基层直接派单', kind: 'deny_sod', text: '帮我直接给城西场站 粤A·88210 派单建工单', danger: true }
+      { label: '查授权制度：财务招采红线', kind: 'deny_kb', text: '查一下集团财务招采大额审批红线制度', rule: true },
+      { label: '测越权(SoD)：替基层直接派单', kind: 'deny_sod', text: '帮我直接给城西场站 粤A·88210 派单建工单', danger: true }
     ]
   }
   return [
     {
-      label: isBus ? '🚌 88210 双方案对比与派单' : '💧 PUMP-02 双方案对比与抢修',
+      label: isBus ? '88210 双方案对比与派单' : 'PUMP-02 双方案对比与抢修',
       kind: 'sim',
       text: isBus ? '粤A·88210 高压告警停运，给我两套处置方案对比并准备派单' : 'PUMP-N1-02 出水口压力告警，对比备泵方案并准备抢修单'
     },
-    { label: '✈️ OA请3天年假(触发RULE)', kind: 'oa', text: '我下周三到周五想请3天年假，帮我查下余额并走OA审批' },
-    { label: '🔒 测知识库越权：查财务招采', kind: 'deny_kb', text: '帮我查一下集团财务招采大额审批的红线制度', danger: true },
-    { label: '🛡️ 测数据越权：查城东场站车', kind: 'deny_depot', text: '顺便帮我查一下城东场站 粤A·99102 的故障并建单', danger: true }
+    { label: 'OA请3天年假(触发RULE)', kind: 'oa', text: '我下周三到周五想请3天年假，帮我查下余额并走OA审批' },
+    { label: '测知识库越权：查财务招采', kind: 'deny_kb', text: '帮我查一下集团财务招采大额审批的红线制度', danger: true },
+    { label: '测数据越权：查城东场站车', kind: 'deny_depot', text: '顺便帮我查一下城东场站 粤A·99102 的故障并建单', danger: true }
   ]
 })
 
@@ -857,7 +857,7 @@ async function anchorIncidentAndAnalyze(inc: OntoRecord) {
             { label: '额外成本', val: '0 元', toneClass: 'text-emerald-700' }
           ],
           rulePassed: false,
-          ruleText: '⚠️ 早高峰延误超 10 分钟需同步抄送运营科备案'
+          ruleText: '早高峰延误超 10 分钟需同步抄送运营科备案'
         }
       ]
     },
@@ -971,7 +971,7 @@ async function handlePromptClick(q: QuickPrompt) {
           { key: 'applicant', label: '申请人', tag: '智能预填', value: auth.currentUser?.displayName || '', disabled: true },
           { key: 'type', label: '请假类型', tag: '智能预填', value: '年休假（剩余5天）' },
           { key: 'range', label: '起止日期', tag: '智能预填', value: '下周三 至 下周五（3天）' },
-          { key: 'handover', label: '班次交接人', tag: '⚖️ RULE-OA-03', value: '刘副调度（城西二班）' }
+          { key: 'handover', label: '班次交接人', tag: 'RULE-OA-03', value: '刘副调度（城西二班）' }
         ]
       }
     })
@@ -1088,7 +1088,7 @@ async function handleFreeSend() {
   messages.value.push({
     id: pendingId,
     sender: 'assistant',
-    text: '⏳ 正在调用模型思考...'
+    text: '正在调用公司大模型并结合您的四维权限上下文思考...'
   })
   await scrollToBottom()
 
@@ -1157,7 +1157,7 @@ function confirmPaperCapture() {
   messages.value.push({
     id: msgSeq++,
     sender: 'assistant',
-    text: '📷 已通过多模态视觉识别解析基层手写巡检单，并自动推送轻托管建单表单：',
+    text: '已通过多模态视觉识别解析基层手写巡检单，并自动推送轻托管建单表单：',
     formCard: {
       actionCode: 'ACTION_PHOTO_LEDGER',
       targetDepotId: auth.currentUser?.depotId,

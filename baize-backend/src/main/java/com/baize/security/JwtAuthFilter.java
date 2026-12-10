@@ -37,10 +37,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     String userCode = jwtTokenService.parseUserCode(token);
                     userOrgRepository.findByUserCode(userCode).ifPresent(ctx -> {
                         UserContextHolder.set(ctx);
+                        List<SimpleGrantedAuthority> authorities = (ctx.getRoleCodes() != null && !ctx.getRoleCodes().isEmpty())
+                                ? ctx.getRoleCodes().stream().map(r -> new SimpleGrantedAuthority("ROLE_" + r)).toList()
+                                : List.of(new SimpleGrantedAuthority("ROLE_" + ctx.getRoleCode()));
                         UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                                 ctx.getUserCode(),
                                 null,
-                                List.of(new SimpleGrantedAuthority("ROLE_" + ctx.getRoleCode()))
+                                authorities
                         );
                         SecurityContextHolder.getContext().setAuthentication(auth);
                     });

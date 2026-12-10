@@ -46,7 +46,7 @@
 
           <div class="glass-card p-3 space-y-1.5">
             <div class="flex items-center justify-between text-[12px] font-semibold text-blue-800">
-              <span>{{ form.audioName || '🎙️ 一线跟岗访谈转写文本' }}</span>
+              <span>{{ form.audioName || '一线跟岗访谈转写文本' }}</span>
               <span class="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">可自由修改</span>
             </div>
             <textarea
@@ -58,7 +58,7 @@
 
           <div class="glass-rule p-3 space-y-1.5">
             <div class="flex items-center justify-between text-[12px] font-semibold text-orange-900">
-              <span>{{ form.docName || '📄 集团红头文件原文条款' }}</span>
+              <span>{{ form.docName || '集团红头文件原文条款' }}</span>
               <span class="rule-inline-tag">待编译为 SpEL Rule</span>
             </div>
             <textarea
@@ -70,9 +70,9 @@
 
           <div class="glass-card p-3 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[12px] font-semibold text-slate-800">{{ form.schemaName || '🗂️ 表结构 DDL / 基层 Excel 台账' }}</span>
+              <span class="text-[12px] font-semibold text-slate-800">{{ form.schemaName || '表结构 DDL / 基层 Excel 台账' }}</span>
               <label class="glass-pill px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 cursor-pointer border-emerald-200">
-                {{ uploadingExcel ? '体检中...' : '📊 上传真实 Excel/CSV 体检' }}
+                {{ uploadingExcel ? '体检中...' : '上传真实 Excel/CSV 体检' }}
                 <input type="file" accept=".xlsx,.xls,.csv" class="hidden" :disabled="uploadingExcel" @change="handleExcelUpload" />
               </label>
             </div>
@@ -85,7 +85,7 @@
             <!-- Real Excel Inspection Report -->
             <div v-if="excelReport" class="rounded-[10px] bg-emerald-50/80 border border-emerald-200 p-2.5 text-[11.5px] space-y-1">
               <div class="font-semibold text-emerald-900 flex items-center justify-between">
-                <span>✅ EasyExcel 脏数据体检完成：{{ excelReport.fileName }}</span>
+                <span>EasyExcel 脏数据体检完成：{{ excelReport.fileName }}</span>
                 <span>有效 {{ excelReport.validRows }} / 总 {{ excelReport.totalDataRows }} 行</span>
               </div>
               <div class="text-emerald-800">
@@ -104,7 +104,7 @@
           :disabled="extracting"
           @click="runExtract"
         >
-          <span>{{ extracting ? '⏳ 正在调用公司 deep 模型萃取四合一草稿...' : '⚡ AI 一键萃取四合一配置草稿（持久化至草稿箱）' }}</span>
+          <span>{{ extracting ? '正在调用公司 deep 模型萃取四合一草稿...' : 'AI 一键萃取四合一配置草稿（持久化至草稿箱）' }}</span>
         </button>
       </div>
 
@@ -128,8 +128,8 @@
         </div>
 
         <div v-if="!activeDraft" class="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-3">
-          <div class="w-14 h-14 rounded-[18px] bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 text-2xl">
-            🧪
+          <div class="w-12 h-12 rounded-[16px] bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 text-[13px] font-bold">
+            草稿
           </div>
           <div class="text-[15px] font-semibold text-slate-800">点击左侧「AI 一键萃取」生成结构化配置草稿</div>
           <p class="text-[12.5px] text-slate-500 max-w-md">
@@ -151,13 +151,13 @@
                 class="text-[11.5px] px-3 py-0.5 rounded-full font-semibold"
                 :class="activeDraft.status === 'PUBLISHED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800 border border-amber-200'"
               >
-                {{ activeDraft.status === 'PUBLISHED' ? '✓ 已事务发布生效' : '草稿态 · 待人工核对签发' }}
+                {{ activeDraft.status === 'PUBLISHED' ? '已事务发布生效' : '草稿态 · 待人工核对签发' }}
               </span>
             </div>
 
             <!-- 1. Ontology Object Types -->
             <div class="glass-card p-3 space-y-1.5">
-              <div class="font-semibold text-[13px] text-slate-900">🧊 1. 业务本体元模型草稿（发布将写入 onto_object_type）</div>
+              <div class="font-semibold text-[13px] text-slate-900">1. 业务本体元模型草稿（发布将写入 onto_object_type）</div>
               <div v-if="draftObjectTypes.length" class="space-y-1.5">
                 <div v-for="(ot, idx) in draftObjectTypes" :key="idx" class="rounded-[10px] bg-slate-50/90 px-3 py-2 text-[12px]">
                   <span class="font-mono font-semibold text-blue-700">{{ ot.typeCode }}</span>
@@ -173,7 +173,7 @@
             <div class="glass-rule p-3.5 space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="font-semibold text-[13px] text-orange-950 flex items-center gap-2">
-                  <span>⚖️ 2. 红头文件编译为可执行 SpEL Rule</span>
+                  <span>2. 红头文件编译为可执行 SpEL Rule</span>
                   <span class="rule-badge">{{ editableRule.ruleCode }}</span>
                 </div>
                 <div class="flex items-center gap-2">
@@ -182,7 +182,7 @@
                     class="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-white"
                     @click="saveDraftEdits"
                   >
-                    💾 保存人工微调
+                    保存人工微调
                   </button>
                   <button
                     type="button"
@@ -190,7 +190,7 @@
                     :disabled="scanningImpact"
                     @click="runImpactScan"
                   >
-                    {{ scanningImpact ? '扫描中...' : '🔍 测算新规影响面（SpEL真扫描）' }}
+                    {{ scanningImpact ? '扫描中...' : '测算新规影响面（SpEL真扫描）' }}
                   </button>
                 </div>
               </div>
@@ -209,7 +209,7 @@
                 class="rounded-[10px] bg-white/95 border border-orange-300 px-3 py-2.5 text-[12px] text-orange-950 space-y-1.5"
               >
                 <div class="font-semibold">
-                  📊 实测影响面扫描（耗时 <span class="text-blue-700">{{ impactResult.elapsedMs }}ms</span> · 扫描在途单 {{ impactResult.scannedOpenTickets }} 条 · 命中
+                  实测影响面扫描（耗时 <span class="text-blue-700">{{ impactResult.elapsedMs }}ms</span> · 扫描在途单 {{ impactResult.scannedOpenTickets }} 条 · 命中
                   <span class="text-red-600">{{ impactResult.hitCount }}</span> 条）：
                 </div>
                 <div v-if="impactResult.error" class="text-red-600 font-medium">{{ impactResult.error }}</div>
@@ -228,23 +228,40 @@
             </div>
 
             <!-- 3. Dual-Plan Simulation Config -->
-            <div class="glass-card p-3 space-y-1.5">
-              <div class="font-semibold text-[13px] text-slate-900">📊 3. 零代码双方案对比策略草稿（发布将写入 simulation_strategy）</div>
+            <div class="glass-card p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="font-semibold text-[13px] text-slate-900">3. 零代码双方案对比策略草稿（发布将写入 simulation_strategy）</div>
+                <button
+                  type="button"
+                  class="text-[11px] text-blue-600 hover:underline shrink-0"
+                  @click="showRawDraftJson = !showRawDraftJson"
+                >
+                  {{ showRawDraftJson ? '收起完整草稿 JSON' : '展开完整草稿 JSON 结构' }}
+                </button>
+              </div>
               <div class="text-[12px] text-slate-700">
                 <code class="text-blue-700 font-semibold mr-2">{{ draftSimulation.simCode || 'SIM_AUTO' }}</code>
                 {{ draftSimulation.summary || draftSimulation.simName || '已生成标准 JSON + SpEL 双方案对比配置' }}
               </div>
+              <JsonCodeViewerEditor
+                v-if="showRawDraftJson"
+                :model-value="formattedDraftPayloadJson"
+                label="四合一萃取草稿完整 JSON（支持放大与折叠结构树）"
+                default-mode="tree"
+                readonly
+                body-height-class="h-[280px] min-h-[280px]"
+              />
             </div>
 
             <!-- 4. Hosted Excel Instances Preview -->
             <div v-if="draftHostedCount > 0" class="glass-card p-3 border-emerald-200/80 bg-emerald-50/40 text-[12px] text-emerald-900">
-              🏠 <strong>4. 无数字化 Excel 轻托管待入库实例：</strong>共 {{ draftHostedCount }} 条体检通过数据，点击发布将同步写入 <code>onto_object_instance</code> 活本体库。
+              <strong>4. 无数字化 Excel 轻托管待入库实例：</strong>共 {{ draftHostedCount }} 条体检通过数据，点击发布将同步写入 <code>onto_object_instance</code> 活本体库。
             </div>
 
             <!-- 5. Live Dialog Form & Simulation Preview (WYSIWYG before publish) -->
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <span class="font-semibold text-[13px] text-slate-900">👁️ 发布前预览：工作台对话框加载效果模拟图</span>
+                <span class="font-semibold text-[13px] text-slate-900">发布前预览：工作台对话框加载效果模拟图</span>
                 <button
                   type="button"
                   class="text-[11px] text-blue-600 hover:underline"
@@ -263,7 +280,7 @@
           </div>
 
           <div class="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <span class="text-[11.5px] text-slate-500">🔒 单一数据库事务发布，全程写入 PostgreSQL 审计账本</span>
+            <span class="text-[11.5px] text-slate-500">单一数据库事务发布，全程写入 PostgreSQL 审计账本</span>
             <div class="flex items-center gap-2">
               <button
                 v-if="activeDraft.status === 'PUBLISHED'"
@@ -298,6 +315,7 @@ import DialogFormPreview, {
   type OntologyPreviewInput,
   type SimulationPreviewInput
 } from '@/components/DialogFormPreview.vue'
+import JsonCodeViewerEditor from '@/components/JsonCodeViewerEditor.vue'
 
 interface PresetPack {
   id: string
@@ -369,6 +387,7 @@ const dbDrafts = ref<DraftRecord[]>([])
 const selectedDraftCode = ref('')
 const activeDraft = ref<DraftRecord | null>(null)
 const showDialogPreview = ref(true)
+const showRawDraftJson = ref(false)
 const lastExtractMeta = ref<{ model: string; elapsedMs: number } | null>(null)
 const impactResult = ref<ImpactResult | null>(null)
 
@@ -391,6 +410,14 @@ const draftSimulation = computed(() => {
 const draftHostedCount = computed(() => {
   const list = activeDraft.value?.draftPayload?.hostedInstances
   return Array.isArray(list) ? list.length : 0
+})
+
+const formattedDraftPayloadJson = computed(() => {
+  try {
+    return JSON.stringify(activeDraft.value?.draftPayload || {}, null, 2)
+  } catch {
+    return '{}'
+  }
 })
 
 const draftSimulationPreview = computed<SimulationPreviewInput | null>(() => {
@@ -462,7 +489,7 @@ async function handleExcelUpload(e: Event) {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     excelReport.value = res.data.data
-    form.schemaName = `📊 已体检：${res.data.data.fileName}`
+    form.schemaName = `已体检：${res.data.data.fileName}`
     form.schemaText = res.data.data.schemaSummary
     auth.showToast(`Excel 体检完成：有效 ${res.data.data.validRows} 行！`, 'success')
   } catch (err) {

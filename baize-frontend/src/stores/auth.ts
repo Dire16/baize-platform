@@ -4,15 +4,23 @@ import http, { type ApiResponse, type RedCardIntercept } from '@/api/http'
 
 export interface UserContext {
   userCode: string
+  username?: string
   displayName: string
   roleCode: string
   roleName: string
+  roleCodes?: string[]
+  roleNames?: string[]
   groupName: string
   companyName: string
+  deptCode?: string
   depotId: string
   depotName: string
   jobTitle: string
+  phone?: string
+  email?: string
   avatarBadge: string
+  mustChangePassword?: boolean
+  demoPreset?: boolean
   allowedMenus: string[]
   allowedDatasources: string[]
   allowedDepotIds: string[]
@@ -37,12 +45,12 @@ export interface ProcessImprovement {
   status: 'pending' | 'applied'
 }
 
-const DEPOT_LABEL_MAP: Record<string, string> = {
+const DEFAULT_DEPT_LABEL_MAP: Record<string, string> = {
   DEPOT_WEST: '城西场站',
   DEPOT_EAST: '城东场站',
   STATION_WATER_N1: '水务北一泵站',
-  GROUP_HQ: '集团全辖域',
-  GROUP_IT: '全平台',
+  GROUP_HQ: '集团总部监管中心',
+  GROUP_IT: '集团数智化中心',
   ALL: '全集团跨场站'
 }
 
@@ -50,6 +58,9 @@ export const useAuthStore = defineStore('auth', () => {
   const presetRoles = ref<UserContext[]>([])
   const currentUser = ref<UserContext | null>(null)
   const token = ref<string>(localStorage.getItem('baize_jwt_token') || '')
+  const demoQuickSwitchEnabled = ref<boolean>(true)
+  const sessionInitialized = ref<boolean>(false)
+  const deptLabelMap = ref<Record<string, string>>({ ...DEFAULT_DEPT_LABEL_MAP })
   const scenario = ref<'bus' | 'water'>('bus')
   const lastIntercept = ref<RedCardIntercept | null>(null)
   const backendReady = ref<boolean>(true)
@@ -85,14 +96,17 @@ export const useAuthStore = defineStore('auth', () => {
   ])
 
   let toastSeq = 1
+  let initPromise: Promise<void> | null = null
 
   const isAuthenticated = computed(() => Boolean(token.value && currentUser.value))
 
   const scopeDisplayText = computed(() => {
     const u = currentUser.value
-    if (!u) return '未连接'
+    if (!u) return '未登录'
     if (u.allowedDepotIds.includes('ALL')) return '全集团跨场站'
-    return u.allowedDepotIds.map((d) => DEPOT_LABEL_MAP[d] || d).join('、')
+    if (u.allowedDepotIds.length === 0) return u.depotName || '本部门'
+    const labels = u.allowedDepotIds.map((d) => deptLabelMap.value[d] || d)
+    return labels.length > 3 ? `${labels.slice(0, 2).join('、')} 等 ${labels.length} 域` : labels.join('、')
   })
 
   const authorizedKbCount = computed(() => {
@@ -123,7 +137,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function setScenario(sc: 'bus' | 'water') {
     scenario.value = sc
-    showToast(`已切换业务场景模板包：${sc === 'bus' ? '🚌 公交运营' : '💧 水务泵站'}`, 'info')
+    showToast(`已切换业务场景模板包：${sc === 'bus' ? '公交运营' : '水务泵站'}`, 'info')
   }
 
   function applyProcessImprovement(id: string) {
@@ -134,31 +148,80 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function initSession() {
-    loading.value = true
+  async function loadDeptOptions() {
+    try {
+      const res = await http.get<ApiResponse<{ labelMap?: Record<string, string> }>>('/iam/departments/options')
+      if (res.data.data?.labelMap) {
+        deptLabelMap.value = { ...DEFAULT_DEPT_LABEL_MAP, ...res.data.data.labelMap }
+      }
+    } catch {
+      // 忽略非关键字典加载失败，保留默认映射
+    }
+  }
+
+  async function loadPresetRoles() {
+    if (!demoQuickSwitchEnabled.value) {
+      presetRoles.value = []
+      return
+    }
     try {
       const res = await http.get<ApiResponse<UserContext[]>>('/auth/preset-roles')
       presetRoles.value = res.data.data || []
-      backendReady.value = true
-
-      if (token.value) {
-        try {
-          const meRes = await http.get<ApiResponse<UserContext>>('/auth/me')
-          currentUser.value = meRes.data.data
-          return
-        } catch {
-          localStorage.removeItem('baize_jwt_token')
-          token.value = ''
-        }
-      }
-      if (presetRoles.value.length > 0) {
-        await switchRole(presetRoles.value[0].userCode, true)
-      }
     } catch {
-      backendReady.value = false
-    } finally {
-      loading.value = false
+      presetRoles.value = []
     }
+  }
+
+  async function initSession() {
+    if (sessionInitialized.value) return
+    if (initPromise) return initPromise
+
+    initPromise = (async () => {
+      loading.value = true
+      try {
+        try {
+          const cfgRes = await http.get<ApiResponse<{ demoQuickSwitchEnabled: boolean }>>('/auth/config')
+          demoQuickSwitchEnabled.value = cfgRes.data.data?.demoQuickSwitchEnabled ?? true
+          backendReady.value = true
+        } catch {
+          backendReady.value = false
+        }
+
+        if (backendReady.value && demoQuickSwitchEnabled.value) {
+          await loadPresetRoles()
+        }
+
+        if (token.value && backendReady.value) {
+          try {
+            const meRes = await http.get<ApiResponse<UserContext>>('/auth/me')
+            currentUser.value = meRes.data.data
+            await loadDeptOptions()
+          } catch {
+            clearSessionLocal()
+          }
+        }
+      } finally {
+        loading.value = false
+        sessionInitialized.value = true
+        initPromise = null
+      }
+    })()
+
+    return initPromise
+  }
+
+  async function loginWithPassword(username: string, password: string) {
+    lastIntercept.value = null
+    const res = await http.post<ApiResponse<{ token: string; user: UserContext }>>('/auth/login', {
+      username: username.trim(),
+      password
+    })
+    token.value = res.data.data.token
+    currentUser.value = res.data.data.user
+    localStorage.setItem('baize_jwt_token', token.value)
+    await loadDeptOptions()
+    showToast(`欢迎回来，${currentUser.value.displayName}（${currentUser.value.roleName}）`, 'success')
+    return currentUser.value
   }
 
   async function switchRole(userCode: string, silent = false) {
@@ -169,9 +232,58 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = res.data.data.token
     currentUser.value = res.data.data.user
     localStorage.setItem('baize_jwt_token', token.value)
+    await loadDeptOptions()
     if (!silent) {
       showToast(`已切换身份：${currentUser.value.displayName}（${currentUser.value.roleName}）`, 'info')
     }
+    return currentUser.value
+  }
+
+  async function refreshCurrentUser() {
+    if (!token.value) return
+    try {
+      const meRes = await http.get<ApiResponse<UserContext>>('/auth/me')
+      currentUser.value = meRes.data.data
+      await loadDeptOptions()
+      if (demoQuickSwitchEnabled.value) {
+        await loadPresetRoles()
+      }
+    } catch {
+      clearSessionLocal()
+    }
+  }
+
+  async function changePassword(oldPassword: string, newPassword: string) {
+    await http.post<ApiResponse<{ changed: boolean }>>('/auth/change-password', {
+      oldPassword,
+      newPassword
+    })
+    if (currentUser.value) {
+      currentUser.value = { ...currentUser.value, mustChangePassword: false }
+    }
+    showToast('个人登录密码已更新，下次登录请使用新密码', 'success')
+  }
+
+  async function logout(silent = false) {
+    try {
+      if (token.value) {
+        await http.post('/auth/logout')
+      }
+    } catch {
+      // 忽略网络错误，确保本地会话彻底清空
+    } finally {
+      clearSessionLocal()
+      if (!silent) {
+        showToast('已安全退出登录', 'info')
+      }
+    }
+  }
+
+  function clearSessionLocal() {
+    token.value = ''
+    currentUser.value = null
+    lastIntercept.value = null
+    localStorage.removeItem('baize_jwt_token')
   }
 
   function resetDemo() {
@@ -185,6 +297,9 @@ export const useAuthStore = defineStore('auth', () => {
     presetRoles,
     currentUser,
     token,
+    demoQuickSwitchEnabled,
+    sessionInitialized,
+    deptLabelMap,
     scenario,
     lastIntercept,
     backendReady,
@@ -201,8 +316,15 @@ export const useAuthStore = defineStore('auth', () => {
     setIntercept,
     setScenario,
     applyProcessImprovement,
+    loadDeptOptions,
+    loadPresetRoles,
     initSession,
+    loginWithPassword,
     switchRole,
+    refreshCurrentUser,
+    changePassword,
+    logout,
+    clearSessionLocal,
     resetDemo
   }
 })

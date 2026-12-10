@@ -11,7 +11,7 @@
           越权拦截 ({{ blockedLogs.length }})
         </button>
         <button type="button" class="seg-btn px-3 py-1.5" :class="tab === 'xray' ? 'active' : 'text-slate-600'" @click="tab = 'xray'">
-          🔬 流程耗时 X 光
+          流程耗时 X 光
         </button>
         <button type="button" class="seg-btn px-3 py-1.5" :class="tab === 'replay' ? 'active' : 'text-slate-600'" @click="tab = 'replay'">
           全链路审计账本 ({{ logs.length }})
@@ -63,7 +63,7 @@
       </div>
     </div>
 
-    <!-- Tab 2: 🔬 流程耗时 X 光透视 (Exact V1.4) -->
+    <!-- Tab 2: 流程耗时 X 光透视 (Exact V1.4) -->
     <div v-else-if="tab === 'xray'" class="glass-panel p-5 flex-1 overflow-y-auto space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -90,7 +90,7 @@
               class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
               :class="greenOn ? 'bg-emerald-100 text-emerald-800' : 'bg-red-50 text-red-700 border border-red-200'"
             >
-              {{ greenOn ? '✓ L3 绿通直通已生效（提速 99%）' : '⚠️ 血栓卡点：99.8% 时间在干等' }}
+              {{ greenOn ? 'L3 绿通直通已生效（提速 99%）' : '血栓卡点：99.8% 时间在干等' }}
             </span>
           </div>
           <div class="space-y-1.5 text-[12px]">
@@ -126,7 +126,7 @@
               class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
               :class="parallelOn ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800 border border-amber-200'"
             >
-              {{ parallelOn ? '✓ L3 串联改并联已生效（省 2.5h）' : '⚠️ 血栓卡点：串行等备件确认' }}
+              {{ parallelOn ? 'L3 串联改并联已生效（省 2.5h）' : '血栓卡点：串行等备件确认' }}
             </span>
           </div>
           <div class="space-y-1.5 text-[12px]">

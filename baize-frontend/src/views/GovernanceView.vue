@@ -62,7 +62,7 @@
         <div class="glass-card p-3.5 space-y-2 border-orange-200/70">
           <div class="flex items-center justify-between">
             <span class="text-[13px] font-semibold text-slate-800">2. 业务分类知识库使用授权（KB-ACL）</span>
-            <span class="rule-inline-tag">⚖️ 知识权限隔离</span>
+            <span class="rule-inline-tag">知识权限隔离</span>
           </div>
           <div class="flex flex-wrap gap-2">
             <span v-for="kb in selectedUser.allowedKbIds" :key="kb" class="px-3 py-1.5 rounded-[12px] bg-orange-50 text-orange-800 font-mono text-[12px]">
@@ -94,7 +94,7 @@
               <h3 class="text-[15px] font-semibold text-slate-900">消除节点排队空转等待 · 压缩端到端总周期</h3>
             </div>
             <p class="text-[12px] text-slate-500 mt-0.5">
-              基于审计账本耗时 X 光诊断自动生成：审定发布后即刻联动「审计与监管复盘 → 🔬 流程耗时 X 光」看板
+              基于审计账本耗时 X 光诊断自动生成：审定发布后即刻联动「审计与监管复盘 → 流程耗时 X 光」看板
             </p>
           </div>
           <button
@@ -102,7 +102,7 @@
             class="glass-pill px-3.5 py-1.5 text-[12px] font-medium text-blue-700 hover:bg-blue-50"
             @click="router.push('/audit')"
           >
-            🔬 查看流程耗时 X 光对比 →
+            查看流程耗时 X 光对比 →
           </button>
         </div>
 
@@ -126,7 +126,7 @@
               <h4 class="text-[13.5px] font-semibold text-slate-900 leading-snug">{{ p.title }}</h4>
               <p class="text-[11.5px] text-slate-600 leading-relaxed">{{ p.bottleneck }}</p>
               <div class="rounded-[10px] bg-white/90 border border-slate-200/70 px-2.5 py-1.5 text-[11.5px] font-medium text-emerald-800">
-                📈 预期提速：{{ p.effect }}
+                预期提速：{{ p.effect }}
               </div>
             </div>
             <div class="pt-1 flex justify-end">

@@ -28,6 +28,9 @@ baize:
   security:
     jwt-secret: ${BAIZE_JWT_SECRET:BaizePlatform2026SuperSecretKeyForJwtSigningAtLeast256BitsLong!}
     jwt-expiration-hours: 24
+    demo-quick-switch-enabled: ${BAIZE_DEMO_QUICK_SWITCH:true}
+    max-login-failures: 5
+    lock-minutes: 15
   cors:
     allowed-origins: http://localhost:15173,http://127.0.0.1:15173
   llm:

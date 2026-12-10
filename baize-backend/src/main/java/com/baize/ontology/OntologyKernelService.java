@@ -88,6 +88,8 @@ public class OntologyKernelService {
         return jdbcTemplate.query(
                 """
                 SELECT t.type_code, t.type_name, t.industry_domain, t.adapter_mode,
+                       t.scene_description,
+                       t.aliases::text AS aliases,
                        t.adapter_config::text AS adapter_config,
                        t.field_schema::text AS field_schema,
                        t.role_view_config::text AS role_view_config,
@@ -102,6 +104,8 @@ public class OntologyKernelService {
                     row.put("typeName", rs.getString("type_name"));
                     row.put("industryDomain", rs.getString("industry_domain"));
                     row.put("adapterMode", rs.getString("adapter_mode"));
+                    row.put("sceneDescription", rs.getString("scene_description") != null ? rs.getString("scene_description") : "");
+                    row.put("aliases", parseAny(rs.getString("aliases"), List.of()));
                     row.put("adapterConfig", parseAny(rs.getString("adapter_config"), Map.of()));
                     row.put("fieldSchema", parseAny(rs.getString("field_schema"), List.of()));
                     row.put("roleViewConfig", parseAny(rs.getString("role_view_config"), Map.of()));
@@ -118,6 +122,8 @@ public class OntologyKernelService {
         String typeName = requireStr(payload, "typeName", "元对象名称 typeName 不能为空");
         String industryDomain = strOr(payload.get("industryDomain"), "GENERAL");
         String adapterMode = strOr(payload.get("adapterMode"), "HOSTED_LEDGER");
+        String sceneDescription = strOr(payload.get("sceneDescription"), "");
+        String aliasesJson = toJson(payload.getOrDefault("aliases", List.of()));
         String adapterConfigJson = toJson(payload.getOrDefault("adapterConfig", Map.of("exportable", true)));
         String fieldSchemaJson = toJson(payload.getOrDefault("fieldSchema", List.of()));
         String roleViewConfigJson = toJson(payload.getOrDefault("roleViewConfig", Map.of()));
@@ -126,19 +132,23 @@ public class OntologyKernelService {
         jdbcTemplate.update(
                 """
                 INSERT INTO onto_object_type (
-                    type_code, type_name, industry_domain, adapter_mode, adapter_config, field_schema, role_view_config, status
-                ) VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
+                    type_code, type_name, industry_domain, adapter_mode, scene_description, aliases,
+                    adapter_config, field_schema, role_view_config, status
+                ) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?)
                 ON CONFLICT (type_code) DO UPDATE SET
                     type_name = EXCLUDED.type_name,
                     industry_domain = EXCLUDED.industry_domain,
                     adapter_mode = EXCLUDED.adapter_mode,
+                    scene_description = EXCLUDED.scene_description,
+                    aliases = EXCLUDED.aliases,
                     adapter_config = EXCLUDED.adapter_config,
                     field_schema = EXCLUDED.field_schema,
                     role_view_config = EXCLUDED.role_view_config,
                     status = EXCLUDED.status,
                     updated_at = NOW()
                 """,
-                typeCode, typeName, industryDomain, adapterMode, adapterConfigJson, fieldSchemaJson, roleViewConfigJson, status
+                typeCode, typeName, industryDomain, adapterMode, sceneDescription, aliasesJson,
+                adapterConfigJson, fieldSchemaJson, roleViewConfigJson, status
         );
 
         String traceId = auditLogService.recordAllowed(
@@ -154,6 +164,7 @@ public class OntologyKernelService {
         res.put("typeCode", typeCode);
         res.put("typeName", typeName);
         res.put("adapterMode", adapterMode);
+        res.put("sceneDescription", sceneDescription);
         res.put("traceId", traceId);
         return res;
     }
@@ -343,7 +354,7 @@ public class OntologyKernelService {
             boolean relevant = ("WATER".equalsIgnoreCase(center.getIndustryDomain()) && rc.contains("WATER"))
                     || (!"WATER".equalsIgnoreCase(center.getIndustryDomain()) && !rc.contains("WATER"));
             if (relevant) {
-                nodes.add(graphNode(rc, "Rule", "⚖️ " + rc,
+                nodes.add(graphNode(rc, "Rule", rc,
                         String.valueOf(rule.get("ruleName")),
                         String.valueOf(rule.get("enforcementLevel")), "rule"));
                 edges.add(graphEdge(center.getInstanceCode(), rc, "强制合规约束"));
@@ -354,7 +365,7 @@ public class OntologyKernelService {
         List<Map<String, Object>> pendingTodos = listPendingTodosForInstance(center.getInstanceCode());
         for (Map<String, Object> todo : pendingTodos) {
             String todoId = String.valueOf(todo.get("todoCode"));
-            nodes.add(graphNode(todoId, "HandoverTodo", "🟠 " + todo.get("shiftName"),
+            nodes.add(graphNode(todoId, "HandoverTodo", String.valueOf(todo.get("shiftName")),
                     String.valueOf(todo.get("title")), "PENDING", "todo"));
             edges.add(graphEdge(center.getInstanceCode(), todoId, "未确认项挂起待办"));
         }
@@ -426,13 +437,15 @@ public class OntologyKernelService {
     }
 
     // =========================================================================
-    // 5. Action 动态表单 Schema & 沙盘策略元数据治理
+    // 5. Action 动态表单 Schema、显式关系元模型 (Link Type) 与 AI 路由目录
     // =========================================================================
 
     public List<Map<String, Object>> listActionDefinitions() {
         return jdbcTemplate.query(
                 """
                 SELECT action_code, action_name, target_object_type, adapter_mode,
+                       scene_description,
+                       trigger_intents::text AS trigger_intents,
                        form_schema::text AS form_schema,
                        bound_rule_codes::text AS bound_rule_codes,
                        process_rule_config::text AS process_rule_config,
@@ -447,6 +460,8 @@ public class OntologyKernelService {
                     row.put("actionName", rs.getString("action_name"));
                     row.put("targetObjectType", rs.getString("target_object_type"));
                     row.put("adapterMode", rs.getString("adapter_mode"));
+                    row.put("sceneDescription", rs.getString("scene_description") != null ? rs.getString("scene_description") : "");
+                    row.put("triggerIntents", parseAny(rs.getString("trigger_intents"), List.of()));
                     row.put("formSchema", parseAny(rs.getString("form_schema"), Map.of()));
                     row.put("boundRuleCodes", parseAny(rs.getString("bound_rule_codes"), List.of()));
                     row.put("processRuleConfig", parseAny(rs.getString("process_rule_config"), Map.of()));
@@ -463,6 +478,8 @@ public class OntologyKernelService {
         String actionName = strOr(payload.get("actionName"), code);
         String targetObjectType = strOr(payload.get("targetObjectType"), "Incident");
         String adapterMode = strOr(payload.get("adapterMode"), "HOSTED_LEDGER");
+        String sceneDescription = strOr(payload.get("sceneDescription"), "");
+        String triggerIntentsJson = toJson(payload.getOrDefault("triggerIntents", List.of()));
         String formSchemaJson = toJson(payload.getOrDefault("formSchema", Map.of()));
         String boundRulesJson = toJson(payload.getOrDefault("boundRuleCodes", List.of()));
         String processConfigJson = toJson(payload.getOrDefault("processRuleConfig", Map.of()));
@@ -472,12 +489,15 @@ public class OntologyKernelService {
                 """
                 INSERT INTO action_definition (
                     action_code, action_name, target_object_type, adapter_mode,
+                    scene_description, trigger_intents,
                     form_schema, bound_rule_codes, process_rule_config, sod_forbidden_roles
-                ) VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb)
+                ) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb)
                 ON CONFLICT (action_code) DO UPDATE SET
                     action_name = EXCLUDED.action_name,
                     target_object_type = EXCLUDED.target_object_type,
                     adapter_mode = EXCLUDED.adapter_mode,
+                    scene_description = EXCLUDED.scene_description,
+                    trigger_intents = EXCLUDED.trigger_intents,
                     form_schema = EXCLUDED.form_schema,
                     bound_rule_codes = EXCLUDED.bound_rule_codes,
                     process_rule_config = EXCLUDED.process_rule_config,
@@ -485,6 +505,7 @@ public class OntologyKernelService {
                     updated_at = NOW()
                 """,
                 code, actionName, targetObjectType, adapterMode,
+                sceneDescription, triggerIntentsJson,
                 formSchemaJson, boundRulesJson, processConfigJson, sodRolesJson
         );
 
@@ -494,6 +515,216 @@ public class OntologyKernelService {
                 List.of(), Map.of("actionCode", code, "adapterMode", adapterMode)
         );
         return Map.of("actionCode", code, "traceId", traceId);
+    }
+
+    public List<Map<String, Object>> listLinkTypes() {
+        return jdbcTemplate.query(
+                """
+                SELECT l.link_code, l.link_name, l.source_object_type, l.target_object_type,
+                       l.cardinality, l.join_rule::text AS join_rule, l.semantic_desc, l.status, l.updated_at,
+                       s.type_name AS source_type_name, t.type_name AS target_type_name
+                FROM onto_link_type l
+                LEFT JOIN onto_object_type s ON s.type_code = l.source_object_type
+                LEFT JOIN onto_object_type t ON t.type_code = l.target_object_type
+                ORDER BY l.id ASC
+                """,
+                (rs, rowNum) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("linkCode", rs.getString("link_code"));
+                    row.put("linkName", rs.getString("link_name"));
+                    row.put("sourceObjectType", rs.getString("source_object_type"));
+                    row.put("sourceTypeName", rs.getString("source_type_name"));
+                    row.put("targetObjectType", rs.getString("target_object_type"));
+                    row.put("targetTypeName", rs.getString("target_type_name"));
+                    row.put("cardinality", rs.getString("cardinality"));
+                    row.put("joinRule", parseAny(rs.getString("join_rule"), Map.of()));
+                    row.put("semanticDesc", rs.getString("semantic_desc") != null ? rs.getString("semantic_desc") : "");
+                    row.put("status", rs.getString("status"));
+                    row.put("updatedAt", rs.getObject("updated_at") != null ? rs.getObject("updated_at").toString() : null);
+                    return row;
+                }
+        );
+    }
+
+    @Transactional
+    public Map<String, Object> upsertLinkType(Map<String, Object> payload, UserContext ctx) {
+        String linkCode = requireStr(payload, "linkCode", "关系编码 linkCode 不能为空");
+        String linkName = requireStr(payload, "linkName", "关系名称 linkName 不能为空");
+        String sourceObjectType = requireStr(payload, "sourceObjectType", "源元本体 sourceObjectType 不能为空");
+        String targetObjectType = requireStr(payload, "targetObjectType", "目标元本体 targetObjectType 不能为空");
+        String cardinality = strOr(payload.get("cardinality"), "MANY_TO_ONE");
+        if (!Set.of("ONE_TO_ONE", "MANY_TO_ONE", "ONE_TO_MANY", "MANY_TO_MANY").contains(cardinality)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "不支持的关系基数: " + cardinality);
+        }
+        String joinRuleJson = toJson(payload.getOrDefault("joinRule", Map.of()));
+        String semanticDesc = strOr(payload.get("semanticDesc"), "");
+        String status = strOr(payload.get("status"), "ACTIVE");
+
+        Integer srcExists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM onto_object_type WHERE type_code = ?", Integer.class, sourceObjectType);
+        Integer tgtExists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM onto_object_type WHERE type_code = ?", Integer.class, targetObjectType);
+        if (srcExists == null || srcExists == 0) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "源元本体不存在: " + sourceObjectType);
+        }
+        if (tgtExists == null || tgtExists == 0) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "目标元本体不存在: " + targetObjectType);
+        }
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO onto_link_type (
+                    link_code, link_name, source_object_type, target_object_type,
+                    cardinality, join_rule, semantic_desc, status
+                ) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+                ON CONFLICT (link_code) DO UPDATE SET
+                    link_name = EXCLUDED.link_name,
+                    source_object_type = EXCLUDED.source_object_type,
+                    target_object_type = EXCLUDED.target_object_type,
+                    cardinality = EXCLUDED.cardinality,
+                    join_rule = EXCLUDED.join_rule,
+                    semantic_desc = EXCLUDED.semantic_desc,
+                    status = EXCLUDED.status,
+                    updated_at = NOW()
+                """,
+                linkCode, linkName, sourceObjectType, targetObjectType, cardinality, joinRuleJson, semanticDesc, status
+        );
+
+        String traceId = auditLogService.recordAllowed(
+                ctx, "CONFIG_PUBLISH", "ONTO_LINK:" + linkCode,
+                String.format("%s 保存显式本体关系 [%s] %s (%s -> %s)",
+                        ctx.getDisplayName(), linkCode, linkName, sourceObjectType, targetObjectType),
+                List.of(),
+                Map.of("linkCode", linkCode, "sourceObjectType", sourceObjectType, "targetObjectType", targetObjectType)
+        );
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("linkCode", linkCode);
+        res.put("linkName", linkName);
+        res.put("sourceObjectType", sourceObjectType);
+        res.put("targetObjectType", targetObjectType);
+        res.put("cardinality", cardinality);
+        res.put("traceId", traceId);
+        return res;
+    }
+
+    @Transactional
+    public Map<String, Object> deleteLinkType(String linkCode, UserContext ctx) {
+        int deleted = jdbcTemplate.update("DELETE FROM onto_link_type WHERE link_code = ?", linkCode);
+        if (deleted == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "未找到本体关系: " + linkCode);
+        }
+        String traceId = auditLogService.recordAllowed(
+                ctx, "CONFIG_PUBLISH", "ONTO_LINK:" + linkCode,
+                String.format("%s 删除显式本体关系 [%s]", ctx.getDisplayName(), linkCode),
+                List.of(), Map.of("linkCode", linkCode)
+        );
+        return Map.of("deleted", true, "linkCode", linkCode, "traceId", traceId);
+    }
+
+    /**
+     * 构建供大模型语义路由使用的轻量级本体目录（按当前用户四维权限自动裁剪）。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> buildAgentSemanticCatalog(UserContext ctx) {
+        List<Map<String, Object>> allTypes = listObjectTypes();
+        List<Map<String, Object>> catalogTypes = new ArrayList<>();
+        int semanticReadyCount = 0;
+
+        for (Map<String, Object> t : allTypes) {
+            if (!"ACTIVE".equalsIgnoreCase(String.valueOf(t.get("status")))) continue;
+            String desc = strOr(t.get("sceneDescription"), "");
+            List<Object> aliases = t.get("aliases") instanceof List<?> l ? (List<Object>) l : List.of();
+            List<Map<String, Object>> rawFields = t.get("fieldSchema") instanceof List<?> l
+                    ? (List<Map<String, Object>>) l : List.of();
+
+            boolean hasTypedField = rawFields.stream().anyMatch(f -> f.get("type") != null && !String.valueOf(f.get("type")).isBlank());
+            boolean ready = !desc.isBlank() && !aliases.isEmpty();
+            if (ready) semanticReadyCount++;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("typeCode", t.get("typeCode"));
+            item.put("typeName", t.get("typeName"));
+            item.put("industryDomain", t.get("industryDomain"));
+            item.put("adapterMode", t.get("adapterMode"));
+            item.put("sceneDescription", desc);
+            item.put("aliases", aliases);
+            item.put("fields", rawFields);
+            item.put("semanticReady", ready);
+            item.put("typedSchemaReady", hasTypedField);
+            catalogTypes.add(item);
+        }
+
+        List<Map<String, Object>> catalogLinks = listLinkTypes().stream()
+                .filter(l -> "ACTIVE".equalsIgnoreCase(String.valueOf(l.get("status"))))
+                .map(l -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("linkCode", l.get("linkCode"));
+                    m.put("linkName", l.get("linkName"));
+                    m.put("sourceObjectType", l.get("sourceObjectType"));
+                    m.put("targetObjectType", l.get("targetObjectType"));
+                    m.put("cardinality", l.get("cardinality"));
+                    m.put("joinRule", l.get("joinRule"));
+                    m.put("semanticDesc", l.get("semanticDesc"));
+                    return m;
+                }).toList();
+
+        List<Map<String, Object>> catalogActions = listActionDefinitions().stream()
+                .filter(a -> "ACTIVE".equalsIgnoreCase(String.valueOf(a.get("status"))))
+                .filter(a -> ctx.hasAllScope(ctx.getAllowedActions())
+                        || ctx.getAllowedActions().contains(String.valueOf(a.get("actionCode"))))
+                .map(a -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("actionCode", a.get("actionCode"));
+                    m.put("actionName", a.get("actionName"));
+                    m.put("targetObjectType", a.get("targetObjectType"));
+                    m.put("sceneDescription", a.get("sceneDescription"));
+                    m.put("triggerIntents", a.get("triggerIntents"));
+                    m.put("boundRuleCodes", a.get("boundRuleCodes"));
+                    return m;
+                }).toList();
+
+        List<Map<String, Object>> catalogKbs = jdbcTemplate.query(
+                """
+                SELECT DISTINCT kb_id, kb_name, doc_type, scene_description
+                FROM kb_document_chunk
+                ORDER BY kb_id ASC
+                """,
+                (rs, rowNum) -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("kbId", rs.getString("kb_id"));
+                    m.put("kbName", rs.getString("kb_name"));
+                    m.put("docType", rs.getString("doc_type"));
+                    m.put("sceneDescription", rs.getString("scene_description"));
+                    return m;
+                }
+        ).stream()
+                .filter(k -> ctx.hasAllScope(ctx.getAllowedKbIds())
+                        || ctx.getAllowedKbIds().contains(String.valueOf(k.get("kbId"))))
+                .toList();
+
+        Map<String, Object> catalog = new LinkedHashMap<>();
+        catalog.put("generatedAt", OffsetDateTime.now().toString());
+        catalog.put("viewerRole", ctx.getRoleCode());
+        catalog.put("viewerDepotScope", ctx.getAllowedDepotIds());
+        catalog.put("objectTypes", catalogTypes);
+        catalog.put("linkTypes", catalogLinks);
+        catalog.put("actions", catalogActions);
+        catalog.put("knowledgeBases", catalogKbs);
+
+        String serialized = toJson(catalog);
+        int estimatedTokens = Math.max(50, serialized.length() / 2);
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("objectTypeCount", catalogTypes.size());
+        summary.put("semanticReadyCount", semanticReadyCount);
+        summary.put("linkTypeCount", catalogLinks.size());
+        summary.put("authorizedActionCount", catalogActions.size());
+        summary.put("authorizedKbCount", catalogKbs.size());
+        summary.put("estimatedPromptTokens", estimatedTokens);
+        summary.put("routingMode", catalogTypes.size() <= 20 ? "DIRECT_CATALOG_PROMPT" : "VECTOR_TOPK_RECALL");
+        catalog.put("summary", summary);
+        return catalog;
     }
 
     public List<Map<String, Object>> listSimulationStrategies() {
@@ -555,6 +786,7 @@ public class OntologyKernelService {
 
     public Map<String, Object> exportTemplatePack(String industryDomain) {
         List<Map<String, Object>> types = listObjectTypes();
+        List<Map<String, Object>> links = listLinkTypes();
         List<Map<String, Object>> actions = listActionDefinitions();
         List<Map<String, Object>> sims = listSimulationStrategies();
         List<Map<String, Object>> rules = jdbcTemplate.query(
@@ -581,10 +813,11 @@ public class OntologyKernelService {
         );
 
         Map<String, Object> pack = new LinkedHashMap<>();
-        pack.put("format", "BAIZE_ONTOLOGY_TEMPLATE_V1");
+        pack.put("format", "BAIZE_ONTOLOGY_TEMPLATE_V2");
         pack.put("exportedAt", OffsetDateTime.now().toString());
         pack.put("industryDomain", industryDomain != null ? industryDomain : "ALL");
         pack.put("objectTypes", types);
+        pack.put("linkTypes", links);
         pack.put("actionDefinitions", actions);
         pack.put("simulationStrategies", sims);
         pack.put("rules", rules);
@@ -595,6 +828,7 @@ public class OntologyKernelService {
     @SuppressWarnings("unchecked")
     public Map<String, Object> importTemplatePack(Map<String, Object> pack, UserContext ctx) {
         int typeCount = 0;
+        int linkCount = 0;
         int actionCount = 0;
         int simCount = 0;
         int ruleCount = 0;
@@ -604,6 +838,14 @@ public class OntologyKernelService {
                 if (item instanceof Map<?, ?> m) {
                     upsertObjectType((Map<String, Object>) m, ctx);
                     typeCount++;
+                }
+            }
+        }
+        if (pack.get("linkTypes") instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    upsertLinkType((Map<String, Object>) m, ctx);
+                    linkCount++;
                 }
             }
         }
@@ -668,6 +910,7 @@ public class OntologyKernelService {
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("importedObjectTypes", typeCount);
+        res.put("importedLinkTypes", linkCount);
         res.put("importedActions", actionCount);
         res.put("importedSimulations", simCount);
         res.put("importedRules", ruleCount);

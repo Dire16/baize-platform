@@ -5,7 +5,7 @@
       <div>
         <div class="flex items-center gap-2">
           <h2 class="text-[16px] font-semibold text-slate-900">分类业务知识库与强制规章 Rules</h2>
-          <span class="rule-badge">⚖️ 规章红线引擎</span>
+          <span class="rule-badge">规章红线引擎</span>
         </div>
         <p class="text-[12px] text-slate-500 mt-0.5">
           按业务分类授权隔离 · 配置适用场景供智能体自主路由 · 规章制度编译为可执行 Rules 并带特殊记号提醒
@@ -43,9 +43,9 @@
                 <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200/80 text-slate-700">
                   编码：{{ kb.kbId }}
                 </span>
-                <span v-if="kb.docType === 'RULES'" class="rule-badge">⚖️ 强制规章库 · RULES</span>
+                <span v-if="kb.docType === 'RULES'" class="rule-badge">强制规章库 · RULES</span>
                 <span v-else class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                  📘 参考技术手册
+                  参考技术手册
                 </span>
               </div>
               <h3 class="text-[15px] font-semibold text-slate-900">{{ kb.kbName }}</h3>
@@ -60,12 +60,12 @@
               v-else
               class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200"
             >
-              🔒 未授权（检索隔离）
+              未授权（检索隔离）
             </span>
           </div>
 
           <div class="rounded-[13px] bg-white/80 border border-white p-2.5 text-[12px] text-slate-600">
-            <span class="text-[11px] font-semibold text-blue-700 block mb-0.5">🧭 智能体自主路由适用场景配置</span>
+            <span class="text-[11px] font-semibold text-blue-700 block mb-0.5">智能体自主路由适用场景配置</span>
             {{ kb.sceneDescription }}
           </div>
 
@@ -79,10 +79,10 @@
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="font-semibold text-[12.5px] text-slate-900 flex items-center gap-1.5">
-                  <span class="rule-inline-tag">⚖️ {{ r.ruleCode }}</span>
+                  <span class="rule-inline-tag">{{ r.ruleCode }}</span>
                   {{ r.ruleName }}
                 </span>
-                <span class="text-[11px] text-orange-700 font-medium">原文与SpEL ↗</span>
+                <span class="text-[11px] text-orange-700 font-medium">原文与SpEL →</span>
               </div>
               <div class="text-[11.5px] text-slate-500 line-clamp-2">{{ r.originalText }}</div>
             </div>
@@ -93,7 +93,7 @@
             class="rounded-[12px] bg-white/60 border border-dashed border-slate-300 p-4 text-center space-y-1.5"
           >
             <div class="text-[12.5px] font-semibold text-slate-600">
-              🔒 当前岗位（{{ auth.currentUser?.roleName }}）无权查阅该业务知识库明细
+              当前岗位（{{ auth.currentUser?.roleName }}）无权查阅该业务知识库明细
             </div>
             <div class="text-[11.5px] text-slate-400">
               点击下方测试按钮将触发后端 KB-ACL 硬拦截并返回 403 红牌留痕。
@@ -109,7 +109,7 @@
             :class="kb.authorized ? 'text-blue-700 hover:bg-blue-50' : 'text-red-700 hover:bg-red-50 border-red-200'"
             @click="testSearchKb(kb.kbId)"
           >
-            {{ kb.authorized ? '调用后端检索验证 →' : '🔒 测试越权检索拦截 →' }}
+            {{ kb.authorized ? '调用后端检索验证 →' : '测试越权检索拦截 →' }}
           </button>
         </div>
       </div>
@@ -124,7 +124,7 @@
       <div class="flex items-center justify-between pb-3 border-b border-slate-200/80">
         <div>
           <span class="text-[11px] font-semibold text-orange-600 uppercase tracking-wide">强制规章双态溯源</span>
-          <h3 class="text-[15.5px] font-semibold text-slate-900">⚖️ {{ activeRule.ruleCode }} · {{ activeRule.ruleName }}</h3>
+          <h3 class="text-[15.5px] font-semibold text-slate-900">{{ activeRule.ruleCode }} · {{ activeRule.ruleName }}</h3>
         </div>
         <button
           type="button"
