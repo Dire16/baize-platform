@@ -108,9 +108,10 @@ public class OntologyController {
     // -------------------------------------------------------------------------
 
     @GetMapping("/types")
-    public ApiResponse<List<Map<String, Object>>> listObjectTypes() {
+    public ApiResponse<List<Map<String, Object>>> listObjectTypes(
+            @RequestParam(required = false) String roleCode) {
         UserContextHolder.require();
-        return ApiResponse.ok(kernelService.listObjectTypes());
+        return ApiResponse.ok(kernelService.listObjectTypes(roleCode));
     }
 
     @PostMapping("/types")
@@ -244,6 +245,13 @@ public class OntologyController {
         return ApiResponse.ok(kernelService.listActionDefinitions());
     }
 
+    @PostMapping("/schemas")
+    public ApiResponse<Map<String, Object>> createActionSchema(@RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.createActionDefinition(body, ctx));
+    }
+
     @PutMapping("/schemas/{actionCode}")
     public ApiResponse<Map<String, Object>> upsertActionSchema(
             @PathVariable String actionCode,
@@ -253,10 +261,24 @@ public class OntologyController {
         return ApiResponse.ok(kernelService.upsertActionDefinition(actionCode, body, ctx));
     }
 
+    @DeleteMapping("/schemas/{actionCode}")
+    public ApiResponse<Map<String, Object>> deleteActionSchema(@PathVariable String actionCode) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.deleteActionDefinition(actionCode, ctx));
+    }
+
     @GetMapping("/simulations")
     public ApiResponse<List<Map<String, Object>>> listSimulations() {
         UserContextHolder.require();
         return ApiResponse.ok(kernelService.listSimulationStrategies());
+    }
+
+    @PostMapping("/simulations")
+    public ApiResponse<Map<String, Object>> createSimulation(@RequestBody Map<String, Object> body) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.createSimulationStrategy(body, ctx));
     }
 
     @PutMapping("/simulations/{simCode}")
@@ -266,6 +288,13 @@ public class OntologyController {
         UserContext ctx = UserContextHolder.require();
         permissionGuard.assertMenuAccess(ctx, "ontology");
         return ApiResponse.ok(kernelService.upsertSimulationStrategy(simCode, body, ctx));
+    }
+
+    @DeleteMapping("/simulations/{simCode}")
+    public ApiResponse<Map<String, Object>> deleteSimulation(@PathVariable String simCode) {
+        UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertMenuAccess(ctx, "ontology");
+        return ApiResponse.ok(kernelService.deleteSimulationStrategy(simCode, ctx));
     }
 
     // -------------------------------------------------------------------------

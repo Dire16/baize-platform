@@ -85,7 +85,12 @@ public class OntologyKernelService {
     // =========================================================================
 
     public List<Map<String, Object>> listObjectTypes() {
-        return jdbcTemplate.query(
+        return listObjectTypes(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> listObjectTypes(String roleCode) {
+        List<Map<String, Object>> all = jdbcTemplate.query(
                 """
                 SELECT t.type_code, t.type_name, t.industry_domain, t.adapter_mode,
                        t.scene_description,
@@ -114,6 +119,22 @@ public class OntologyKernelService {
                     return row;
                 }
         );
+        if (roleCode == null || roleCode.isBlank()) {
+            return all;
+        }
+        String targetRole = roleCode.trim();
+        return all.stream().filter(t -> {
+            Map<String, Object> rvc = t.get("roleViewConfig") instanceof Map<?, ?> m
+                    ? (Map<String, Object>) m : Map.of();
+            if (rvc.isEmpty()) {
+                return true;
+            }
+            if (!rvc.containsKey(targetRole)) {
+                return false;
+            }
+            Object entry = rvc.get(targetRole);
+            return !(entry instanceof Map<?, ?> em && Boolean.FALSE.equals(em.get("visible")));
+        }).toList();
     }
 
     @Transactional
@@ -473,6 +494,25 @@ public class OntologyKernelService {
     }
 
     @Transactional
+    public Map<String, Object> createActionDefinition(Map<String, Object> payload, UserContext ctx) {
+        String code = requireStr(payload, "actionCode", "动作编码 actionCode 不能为空").toUpperCase(Locale.ROOT);
+        if (!code.matches("^[A-Z0-9_\\-]{2,64}$")) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "动作编码仅支持 2-64 位大写字母、数字、下划线或短横线");
+        }
+        Long exists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM action_definition WHERE action_code = ?",
+                Long.class,
+                code
+        );
+        if (exists != null && exists > 0) {
+            throw new BizException(ErrorCode.CONFLICT, "动态表单动作编码 [" + code + "] 已存在");
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>(payload);
+        normalized.put("actionCode", code);
+        return upsertActionDefinition(code, normalized, ctx);
+    }
+
+    @Transactional
     public Map<String, Object> upsertActionDefinition(String actionCode, Map<String, Object> payload, UserContext ctx) {
         String code = (actionCode != null && !actionCode.isBlank()) ? actionCode : requireStr(payload, "actionCode", "actionCode 不能为空");
         String actionName = strOr(payload.get("actionName"), code);
@@ -511,10 +551,24 @@ public class OntologyKernelService {
 
         String traceId = auditLogService.recordAllowed(
                 ctx, "CONFIG_PUBLISH", "ACTION_SCHEMA:" + code,
-                String.format("%s 更新动态表单 Schema 与能力契约 [%s]", ctx.getDisplayName(), code),
+                String.format("%s 保存动态表单 Schema 与能力契约 [%s]", ctx.getDisplayName(), code),
                 List.of(), Map.of("actionCode", code, "adapterMode", adapterMode)
         );
         return Map.of("actionCode", code, "traceId", traceId);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteActionDefinition(String actionCode, UserContext ctx) {
+        int deleted = jdbcTemplate.update("DELETE FROM action_definition WHERE action_code = ?", actionCode);
+        if (deleted == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "未找到动态表单定义: " + actionCode);
+        }
+        String traceId = auditLogService.recordAllowed(
+                ctx, "CONFIG_PUBLISH", "ACTION_SCHEMA:" + actionCode,
+                String.format("%s 删除动态表单定义 [%s]", ctx.getDisplayName(), actionCode),
+                List.of(), Map.of("actionCode", actionCode)
+        );
+        return Map.of("deleted", true, "actionCode", actionCode, "traceId", traceId);
     }
 
     public List<Map<String, Object>> listLinkTypes() {
@@ -633,6 +687,9 @@ public class OntologyKernelService {
 
         for (Map<String, Object> t : allTypes) {
             if (!"ACTIVE".equalsIgnoreCase(String.valueOf(t.get("status")))) continue;
+            Map<String, Object> roleViewCfg = t.get("roleViewConfig") instanceof Map<?, ?> m
+                    ? (Map<String, Object>) m : Map.of();
+            if (!isObjectTypeVisibleToContext(roleViewCfg, ctx)) continue;
             String desc = strOr(t.get("sceneDescription"), "");
             List<Object> aliases = t.get("aliases") instanceof List<?> l ? (List<Object>) l : List.of();
             List<Map<String, Object>> rawFields = t.get("fieldSchema") instanceof List<?> l
@@ -686,16 +743,19 @@ public class OntologyKernelService {
 
         List<Map<String, Object>> catalogKbs = jdbcTemplate.query(
                 """
-                SELECT DISTINCT kb_id, kb_name, doc_type, scene_description
-                FROM kb_document_chunk
-                ORDER BY kb_id ASC
+                SELECT kb_id, kb_name, doc_type, industry_domain, scene_description, security_level
+                FROM kb_space
+                WHERE status = 'ACTIVE'
+                ORDER BY CASE WHEN doc_type = 'RULES' THEN 0 ELSE 1 END, id ASC
                 """,
                 (rs, rowNum) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("kbId", rs.getString("kb_id"));
                     m.put("kbName", rs.getString("kb_name"));
                     m.put("docType", rs.getString("doc_type"));
+                    m.put("industryDomain", rs.getString("industry_domain"));
                     m.put("sceneDescription", rs.getString("scene_description"));
+                    m.put("securityLevel", rs.getString("security_level"));
                     return m;
                 }
         ).stream()
@@ -750,6 +810,25 @@ public class OntologyKernelService {
     }
 
     @Transactional
+    public Map<String, Object> createSimulationStrategy(Map<String, Object> payload, UserContext ctx) {
+        String code = requireStr(payload, "simCode", "沙盘策略编码 simCode 不能为空").toUpperCase(Locale.ROOT);
+        if (!code.matches("^[A-Z0-9_\\-]{2,64}$")) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "沙盘策略编码仅支持 2-64 位大写字母、数字、下划线或短横线");
+        }
+        Long exists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM simulation_strategy WHERE sim_code = ?",
+                Long.class,
+                code
+        );
+        if (exists != null && exists > 0) {
+            throw new BizException(ErrorCode.CONFLICT, "沙盘策略编码 [" + code + "] 已存在");
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>(payload);
+        normalized.put("simCode", code);
+        return upsertSimulationStrategy(code, normalized, ctx);
+    }
+
+    @Transactional
     public Map<String, Object> upsertSimulationStrategy(String simCode, Map<String, Object> payload, UserContext ctx) {
         String code = (simCode != null && !simCode.isBlank()) ? simCode : requireStr(payload, "simCode", "simCode 不能为空");
         String simName = strOr(payload.get("simName"), code);
@@ -774,10 +853,50 @@ public class OntologyKernelService {
 
         String traceId = auditLogService.recordAllowed(
                 ctx, "CONFIG_PUBLISH", "SIM:" + code,
-                String.format("%s 更新零代码双方案沙盘策略 [%s]", ctx.getDisplayName(), code),
+                String.format("%s 保存零代码双方案沙盘策略 [%s]", ctx.getDisplayName(), code),
                 List.of(), Map.of("simCode", code, "industryDomain", industryDomain)
         );
         return Map.of("simCode", code, "traceId", traceId);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteSimulationStrategy(String simCode, UserContext ctx) {
+        int deleted = jdbcTemplate.update("DELETE FROM simulation_strategy WHERE sim_code = ?", simCode);
+        if (deleted == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "未找到沙盘策略: " + simCode);
+        }
+        String traceId = auditLogService.recordAllowed(
+                ctx, "CONFIG_PUBLISH", "SIM:" + simCode,
+                String.format("%s 删除零代码双方案沙盘策略 [%s]", ctx.getDisplayName(), simCode),
+                List.of(), Map.of("simCode", simCode)
+        );
+        return Map.of("deleted", true, "simCode", simCode, "traceId", traceId);
+    }
+
+    private boolean isObjectTypeVisibleToContext(Map<String, Object> roleViewConfig, UserContext ctx) {
+        if (roleViewConfig == null || roleViewConfig.isEmpty()) {
+            return true;
+        }
+        if (ctx.hasRole("CONFIG_ADMIN") || ctx.hasAllScope(ctx.getAllowedActions())) {
+            return true;
+        }
+        Set<String> userRoles = new LinkedHashSet<>();
+        if (ctx.getRoleCode() != null && !ctx.getRoleCode().isBlank()) {
+            userRoles.add(ctx.getRoleCode());
+        }
+        if (ctx.getRoleCodes() != null) {
+            userRoles.addAll(ctx.getRoleCodes());
+        }
+        for (String rc : userRoles) {
+            if (roleViewConfig.containsKey(rc)) {
+                Object entry = roleViewConfig.get(rc);
+                if (entry instanceof Map<?, ?> m && Boolean.FALSE.equals(m.get("visible"))) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     // =========================================================================

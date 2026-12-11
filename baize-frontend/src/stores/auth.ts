@@ -45,6 +45,25 @@ export interface ProcessImprovement {
   status: 'pending' | 'applied'
 }
 
+export interface IndustryDomainOption {
+  domainCode: string
+  domainName: string
+  description?: string
+  sortOrder?: number
+  isSystem?: boolean
+  status?: string
+}
+
+export interface SystemRoleOption {
+  roleCode: string
+  roleName: string
+  roleCategory?: string
+  sodReadonly?: boolean
+  isSystem?: boolean
+  defaultRowScopeMode?: string
+  defaultActions?: string[]
+}
+
 const DEFAULT_DEPT_LABEL_MAP: Record<string, string> = {
   DEPOT_WEST: '城西场站',
   DEPOT_EAST: '城东场站',
@@ -54,6 +73,13 @@ const DEFAULT_DEPT_LABEL_MAP: Record<string, string> = {
   ALL: '全集团跨场站'
 }
 
+const DEFAULT_INDUSTRY_DOMAINS: IndustryDomainOption[] = [
+  { domainCode: 'GENERAL', domainName: '全集团通用', sortOrder: 1, isSystem: true, status: 'ACTIVE' },
+  { domainCode: 'TRANSIT', domainName: '公交运营', sortOrder: 10, isSystem: true, status: 'ACTIVE' },
+  { domainCode: 'WATER', domainName: '水务泵站', sortOrder: 20, isSystem: true, status: 'ACTIVE' },
+  { domainCode: 'PARK', domainName: '园区维保', sortOrder: 30, isSystem: false, status: 'ACTIVE' }
+]
+
 export const useAuthStore = defineStore('auth', () => {
   const presetRoles = ref<UserContext[]>([])
   const currentUser = ref<UserContext | null>(null)
@@ -61,12 +87,21 @@ export const useAuthStore = defineStore('auth', () => {
   const demoQuickSwitchEnabled = ref<boolean>(true)
   const sessionInitialized = ref<boolean>(false)
   const deptLabelMap = ref<Record<string, string>>({ ...DEFAULT_DEPT_LABEL_MAP })
+  const industryDomains = ref<IndustryDomainOption[]>([...DEFAULT_INDUSTRY_DOMAINS])
+  const domainLabelMap = ref<Record<string, string>>({
+    GENERAL: '全集团通用',
+    TRANSIT: '公交运营',
+    WATER: '水务泵站',
+    PARK: '园区维保'
+  })
+  const systemRoles = ref<SystemRoleOption[]>([])
   const scenario = ref<'bus' | 'water'>('bus')
   const lastIntercept = ref<RedCardIntercept | null>(null)
   const backendReady = ref<boolean>(true)
   const loading = ref<boolean>(false)
   const handoverCount = ref<number>(1)
-  const totalKbCount = ref<number>(5)
+  const totalKbCount = ref<number>(8)
+  const authorizedKbCountValue = ref<number | null>(null)
   const toasts = ref<ToastItem[]>([])
   const processImprovements = ref<ProcessImprovement[]>([
     {
@@ -110,6 +145,7 @@ export const useAuthStore = defineStore('auth', () => {
   })
 
   const authorizedKbCount = computed(() => {
+    if (authorizedKbCountValue.value !== null) return authorizedKbCountValue.value
     const u = currentUser.value
     if (!u) return 0
     if (u.allowedKbIds.includes('ALL')) return totalKbCount.value
@@ -159,6 +195,44 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function loadDomainOptions() {
+    try {
+      const res = await http.get<ApiResponse<{ items?: IndustryDomainOption[]; labelMap?: Record<string, string> }>>(
+        '/iam/domains/options'
+      )
+      if (Array.isArray(res.data.data?.items) && res.data.data.items.length > 0) {
+        industryDomains.value = res.data.data.items
+      }
+      if (res.data.data?.labelMap) {
+        domainLabelMap.value = { ...domainLabelMap.value, ...res.data.data.labelMap }
+      }
+    } catch {
+      // 忽略非关键字典加载失败，保留默认映射
+    }
+  }
+
+  async function loadRoleOptions() {
+    try {
+      const res = await http.get<ApiResponse<SystemRoleOption[]>>('/iam/roles/options')
+      if (Array.isArray(res.data.data)) {
+        systemRoles.value = res.data.data
+      }
+    } catch {
+      // 忽略非关键字典加载失败
+    }
+  }
+
+  async function loadKbStats() {
+    try {
+      const res = await http.get<ApiResponse<{ kbId: string; authorized: boolean }[]>>('/kb/catalog')
+      const list = res.data.data || []
+      totalKbCount.value = list.length
+      authorizedKbCountValue.value = list.filter((k) => k.authorized).length
+    } catch {
+      // 忽略统计加载失败
+    }
+  }
+
   async function loadPresetRoles() {
     if (!demoQuickSwitchEnabled.value) {
       presetRoles.value = []
@@ -195,7 +269,7 @@ export const useAuthStore = defineStore('auth', () => {
           try {
             const meRes = await http.get<ApiResponse<UserContext>>('/auth/me')
             currentUser.value = meRes.data.data
-            await loadDeptOptions()
+            await Promise.all([loadDeptOptions(), loadDomainOptions(), loadRoleOptions(), loadKbStats()])
           } catch {
             clearSessionLocal()
           }
@@ -219,7 +293,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = res.data.data.token
     currentUser.value = res.data.data.user
     localStorage.setItem('baize_jwt_token', token.value)
-    await loadDeptOptions()
+    await Promise.all([loadDeptOptions(), loadDomainOptions(), loadRoleOptions(), loadKbStats()])
     showToast(`欢迎回来，${currentUser.value.displayName}（${currentUser.value.roleName}）`, 'success')
     return currentUser.value
   }
@@ -232,7 +306,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = res.data.data.token
     currentUser.value = res.data.data.user
     localStorage.setItem('baize_jwt_token', token.value)
-    await loadDeptOptions()
+    await Promise.all([loadDeptOptions(), loadDomainOptions(), loadRoleOptions(), loadKbStats()])
     if (!silent) {
       showToast(`已切换身份：${currentUser.value.displayName}（${currentUser.value.roleName}）`, 'info')
     }
@@ -244,7 +318,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const meRes = await http.get<ApiResponse<UserContext>>('/auth/me')
       currentUser.value = meRes.data.data
-      await loadDeptOptions()
+      await Promise.all([loadDeptOptions(), loadDomainOptions(), loadRoleOptions(), loadKbStats()])
       if (demoQuickSwitchEnabled.value) {
         await loadPresetRoles()
       }
@@ -283,6 +357,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     currentUser.value = null
     lastIntercept.value = null
+    authorizedKbCountValue.value = null
     localStorage.removeItem('baize_jwt_token')
   }
 
@@ -300,6 +375,9 @@ export const useAuthStore = defineStore('auth', () => {
     demoQuickSwitchEnabled,
     sessionInitialized,
     deptLabelMap,
+    industryDomains,
+    domainLabelMap,
+    systemRoles,
     scenario,
     lastIntercept,
     backendReady,
@@ -317,6 +395,9 @@ export const useAuthStore = defineStore('auth', () => {
     setScenario,
     applyProcessImprovement,
     loadDeptOptions,
+    loadDomainOptions,
+    loadRoleOptions,
+    loadKbStats,
     loadPresetRoles,
     initSession,
     loginWithPassword,

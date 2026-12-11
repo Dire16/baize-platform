@@ -33,11 +33,11 @@ public class PermissionCatalogController {
         List<Map<String, String>> menus = List.of(
                 item("workspace", "智能协同工作台", "日常对话研判与协同处置"),
                 item("events", "事件与工单中心", "台账列表与交接待办"),
-                item("knowledge", "知识库与规章 Rules", "SOP 手册与 SpEL 强制规章"),
+                item("knowledge", "知识库与规章", "SOP 手册与 SpEL 强制规章"),
                 item("audit", "审计与监管复盘", "全链路审计账本与耗时 X 光"),
                 item("extraction", "萃取工作台", "多源素材萃取四合一草稿发布"),
                 item("ontology", "本体与能力编排", "元本体、关系、动作与连接器编排"),
-                item("iam", "用户与角色管理", "部门树、角色模板与账号全生命周期管理"),
+                item("iam", "系统管理", "组织部门、角色模板、用户账号与行业域配置"),
                 item("governance", "权限治理与优化", "四维权限全景与 L1-L3 过程改进")
         );
 
@@ -67,12 +67,15 @@ public class PermissionCatalogController {
         knowledgeBases.add(item("ALL", "全部业务知识库", "不限分类检索所有知识库"));
         jdbcTemplate.query(
                 """
-                SELECT DISTINCT kb_id, kb_name
-                FROM kb_document_chunk
-                ORDER BY kb_id ASC
+                SELECT kb_id, kb_name, doc_type, security_level
+                FROM kb_space
+                WHERE status = 'ACTIVE'
+                ORDER BY CASE WHEN doc_type = 'RULES' THEN 0 ELSE 1 END, id ASC
                 """,
                 rs -> {
-                    knowledgeBases.add(item(rs.getString("kb_id"), rs.getString("kb_name"), "业务分类知识库"));
+                    String desc = ("RULES".equals(rs.getString("doc_type")) ? "强制规章库" : "参考技术手册")
+                            + " · " + rs.getString("security_level");
+                    knowledgeBases.add(item(rs.getString("kb_id"), rs.getString("kb_name"), desc));
                 }
         );
 

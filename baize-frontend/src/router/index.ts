@@ -28,7 +28,7 @@ const router = createRouter({
       path: '/knowledge',
       name: 'knowledge',
       component: () => import('@/views/KnowledgeView.vue'),
-      meta: { menuCode: 'knowledge', title: '知识库与规章 Rules' }
+      meta: { menuCode: 'knowledge', title: '知识库与规章' }
     },
     {
       path: '/audit',
@@ -52,7 +52,7 @@ const router = createRouter({
       path: '/iam',
       name: 'iam',
       component: () => import('@/views/IamView.vue'),
-      meta: { menuCode: 'iam', title: '用户与角色管理' }
+      meta: { menuCode: 'iam', title: '系统管理' }
     },
     {
       path: '/governance',

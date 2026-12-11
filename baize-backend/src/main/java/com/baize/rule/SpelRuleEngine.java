@@ -1,5 +1,6 @@
 package com.baize.rule;
 
+import com.baize.security.UserContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -95,9 +96,113 @@ public class SpelRuleEngine {
     }
 
     /**
+     * 构造可供 SpEL 表达式读取的 #user 安全上下文快照（IAM 角色与部门属性注入）。
+     */
+    public Map<String, Object> buildUserVariables(UserContext ctx) {
+        Map<String, Object> user = new LinkedHashMap<>();
+        if (ctx == null) {
+            user.put("userCode", "ANONYMOUS");
+            user.put("roleCode", "");
+            user.put("roleCodes", List.of());
+            user.put("deptCode", "");
+            user.put("depotId", "");
+            user.put("jobTitle", "");
+            user.put("sodReadonly", false);
+            return user;
+        }
+        user.put("userCode", ctx.getUserCode() != null ? ctx.getUserCode() : "");
+        user.put("username", ctx.getUsername() != null ? ctx.getUsername() : "");
+        user.put("displayName", ctx.getDisplayName() != null ? ctx.getDisplayName() : "");
+        user.put("roleCode", ctx.getRoleCode() != null ? ctx.getRoleCode() : "");
+        user.put("roleCodes", ctx.getRoleCodes() != null ? ctx.getRoleCodes() : List.of());
+        user.put("deptCode", ctx.getDeptCode() != null ? ctx.getDeptCode() : (ctx.getDepotId() != null ? ctx.getDepotId() : ""));
+        user.put("depotId", ctx.getDepotId() != null ? ctx.getDepotId() : "");
+        user.put("depotName", ctx.getDepotName() != null ? ctx.getDepotName() : "");
+        user.put("jobTitle", ctx.getJobTitle() != null ? ctx.getJobTitle() : "");
+        user.put("sodReadonly", ctx.isSodReadonly());
+        return user;
+    }
+
+    /**
+     * 在线 SpEL 沙箱试算：支持语法预检、自定义表单/事件 JSON 试跑及 #user 身份变量注入。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> testEvaluate(String spelExpression, Map<String, Object> samplePayload, UserContext ctx) {
+        long startNano = System.nanoTime();
+        SyntaxCheckResult check = validateSyntax(spelExpression);
+        Map<String, Object> userVars = buildUserVariables(ctx);
+        if (!check.valid()) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("valid", false);
+            err.put("triggered", false);
+            err.put("message", check.message());
+            err.put("elapsedMs", 0);
+            err.put("userSnapshot", userVars);
+            return err;
+        }
+
+        Map<String, Object> vars = new LinkedHashMap<>();
+        Map<String, Object> payload = samplePayload != null ? new LinkedHashMap<>(samplePayload) : new LinkedHashMap<>();
+        if (payload.containsKey("form") && payload.get("form") instanceof Map<?, ?> m) {
+            vars.put("form", m);
+        } else {
+            vars.put("form", payload);
+        }
+        if (payload.containsKey("incident") && payload.get("incident") instanceof Map<?, ?> m) {
+            vars.put("incident", m);
+        } else {
+            vars.put("incident", payload);
+        }
+        if (payload.containsKey("row") && payload.get("row") instanceof Map<?, ?> m) {
+            vars.put("row", m);
+        } else {
+            vars.put("row", payload);
+        }
+        if (payload.containsKey("user") && payload.get("user") instanceof Map<?, ?> m) {
+            vars.put("user", m);
+        } else {
+            vars.put("user", userVars);
+        }
+
+        Object rawResult = null;
+        boolean triggered = false;
+        String evalError = null;
+        try {
+            SimpleEvaluationContext context = SimpleEvaluationContext
+                    .forPropertyAccessors(new MapAccessor(), DataBindingPropertyAccessor.forReadOnlyAccess())
+                    .withInstanceMethods()
+                    .build();
+            vars.forEach(context::setVariable);
+            Expression exp = parser.parseExpression(spelExpression.trim());
+            rawResult = exp.getValue(context);
+            triggered = Boolean.TRUE.equals(rawResult);
+        } catch (Exception e) {
+            evalError = e.getMessage();
+        }
+
+        long elapsedMs = Math.max(1, (System.nanoTime() - startNano) / 1_000_000);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("valid", true);
+        out.put("triggered", triggered);
+        out.put("rawResult", rawResult);
+        out.put("evalError", evalError);
+        out.put("message", evalError != null
+                ? "语法合法，但试算数据缺少字段或类型不匹配：" + evalError
+                : (triggered ? "命中规章红线（条件为 true，将触发拦回/预警）" : "未触发红线（条件为 false，校验放行）"));
+        out.put("elapsedMs", elapsedMs);
+        out.put("userSnapshot", vars.get("user"));
+        out.put("engine", "Spring SpEL SimpleEvaluationContext (确定性沙箱)");
+        return out;
+    }
+
+    /**
      * 新规发布前影响面实时测算：毫秒级扫描数据库中所有在途未闭环本体事件。
      */
     public Map<String, Object> scanOpenIncidents(String spelExpression, String industryDomain) {
+        return scanOpenIncidents(spelExpression, industryDomain, null);
+    }
+
+    public Map<String, Object> scanOpenIncidents(String spelExpression, String industryDomain, UserContext ctx) {
         long startNano = System.nanoTime();
         SyntaxCheckResult check = validateSyntax(spelExpression);
         if (!check.valid()) {
@@ -122,6 +227,7 @@ public class SpelRuleEngine {
                 """
         );
 
+        Map<String, Object> userVars = buildUserVariables(ctx);
         List<Map<String, Object>> affected = new ArrayList<>();
         int scanned = 0;
         for (Map<String, Object> r : rows) {
@@ -138,6 +244,7 @@ public class SpelRuleEngine {
             vars.put("incident", enriched);
             vars.put("form", enriched);
             vars.put("row", enriched);
+            vars.put("user", userVars);
 
             boolean matched = evaluateBoolean(spelExpression, vars);
             if (matched) {

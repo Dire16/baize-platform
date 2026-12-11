@@ -200,16 +200,6 @@
                     <path stroke-linecap="round" stroke-linejoin="round" :d="item.iconPath" />
                   </svg>
                   <span class="truncate">{{ item.label }}</span>
-                  <span
-                    v-if="item.code === 'knowledge'"
-                    class="ml-auto bz-tag text-[10px]"
-                  >
-                    Rules
-                  </span>
-                  <span
-                    v-else-if="item.code === 'governance' && hasPendingOpt"
-                    class="ml-auto w-2 h-2 rounded-full bg-blue-600 shrink-0"
-                  ></span>
                 </button>
               </nav>
             </div>
@@ -368,8 +358,8 @@ const allMenuItems = [
   {
     code: 'knowledge',
     path: '/knowledge',
-    label: '知识库与规章 Rules',
-    shortLabel: '规章库',
+    label: '知识库与规章',
+    shortLabel: '知识库',
     iconPath: 'M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253'
   },
   {
@@ -396,9 +386,9 @@ const allMenuItems = [
   {
     code: 'iam',
     path: '/iam',
-    label: '用户与角色管理',
-    shortLabel: '用户角色',
-    iconPath: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z'
+    label: '系统管理',
+    shortLabel: '系统',
+    iconPath: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z'
   },
   {
     code: 'governance',
@@ -413,8 +403,6 @@ const visibleMenuItems = computed(() => {
   if (!auth.currentUser) return []
   return allMenuItems.filter((item) => auth.hasMenu(item.code))
 })
-
-const hasPendingOpt = computed(() => auth.processImprovements.some((p) => p.status === 'pending'))
 
 async function onRoleSelect(e: Event) {
   const userCode = (e.target as HTMLSelectElement).value

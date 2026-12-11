@@ -6,6 +6,10 @@ spring:
     name: baize-platform
   profiles:
     active: local
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 100MB
   datasource:
     driver-class-name: org.postgresql.Driver
     url: jdbc:postgresql://localhost:5432/baize_platform
@@ -39,5 +43,10 @@ baize:
     api-key: ${BAIZE_LLM_API_KEY:}
     fast-model: ${BAIZE_LLM_FAST_MODEL:fast}
     deep-model: ${BAIZE_LLM_DEEP_MODEL:deep}
-    timeout-seconds: 45
+    timeout-seconds: 120
     offline-fallback: true
+  extraction:
+    upload-dir: ${BAIZE_EXTRACTION_UPLOAD_DIR:./data/extraction-uploads}
+    asr-url: ${BAIZE_ASR_URL:}
+    asr-api-key: ${BAIZE_ASR_API_KEY:}
+    asr-model: ${BAIZE_ASR_MODEL:whisper-1}

@@ -2,12 +2,9 @@
   <div class="flex flex-col gap-3 flex-1 min-h-0">
     <!-- Top Header + Underline Tabs (DESIGN.md Crisp Enterprise Precision) -->
     <div class="bz-surface px-5 pt-4 pb-0 shrink-0">
-      <div class="flex flex-wrap items-start justify-between gap-3 pb-3">
-        <div>
-          <h2 class="text-[16px] font-semibold text-slate-900 tracking-[-0.015em]">组织、角色与用户管理</h2>
-          <p class="text-[12px] text-slate-500 mt-0.5">
-            统一维护集团树形组织架构（ABAC 数据域）、角色四维权限模板（RBAC）与员工登录账号，变更实时同步至后端四维守卫
-          </p>
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3">
+        <div class="flex items-center gap-3">
+          <h2 class="text-[16px] font-semibold text-slate-900 tracking-[-0.015em]">系统管理</h2>
         </div>
         <div class="flex items-center gap-2">
           <button type="button" class="bz-btn-secondary h-8 px-3 text-[12px]" :disabled="loading" @click="reloadAll">
@@ -19,13 +16,16 @@
           <button v-else-if="activeTab === 'roles'" type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateRole">
             + 新建角色
           </button>
-          <button v-else type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDept(null)">
+          <button v-else-if="activeTab === 'departments'" type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDept(null)">
             + 新建部门
+          </button>
+          <button v-else type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDomain">
+            + 新建行业域
           </button>
         </div>
       </div>
 
-      <div class="flex items-center gap-6 border-t border-slate-100">
+      <div class="flex items-center gap-6 border-t border-slate-100 overflow-x-auto overflow-y-hidden">
         <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'users' }" @click="activeTab = 'users'">
           <span>用户管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ users.length }}</span>
@@ -37,6 +37,10 @@
         <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'departments' }" @click="activeTab = 'departments'">
           <span>部门管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ deptFlat.length }}</span>
+        </button>
+        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'domains' }" @click="activeTab = 'domains'">
+          <span>行业域管理</span>
+          <span class="bz-tag tabular text-[10.5px]">{{ domains.length }}</span>
         </button>
       </div>
     </div>
@@ -306,7 +310,7 @@
     <!-- =================================================================
          TAB 3: 部门管理（完整交互式组织架构树：树形清单 + 架构图双视图）
          ================================================================= -->
-    <div v-else class="flex-1 min-h-0 bz-surface flex flex-col overflow-hidden">
+    <div v-else-if="activeTab === 'departments'" class="flex-1 min-h-0 bz-surface flex flex-col overflow-hidden">
       <div class="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div class="flex flex-wrap items-center gap-2">
           <div class="bz-segmented text-[12px]">
@@ -382,6 +386,95 @@
             @delete="confirmDeleteDept"
           />
         </div>
+      </div>
+    </div>
+
+    <!-- =================================================================
+         TAB 4: 行业域管理（驱动元本体、沙盘策略与萃取工作台动态分类）
+         ================================================================= -->
+    <div v-else class="flex-1 min-h-0 bz-surface flex flex-col overflow-hidden">
+      <div class="p-3.5 border-b border-slate-200 flex flex-wrap items-center gap-2 shrink-0">
+        <input
+          v-model.trim="domainKeyword"
+          type="text"
+          placeholder="搜索行业域名称、编码或说明..."
+          class="bz-input h-8 px-3 text-[12.5px] w-full sm:w-64"
+        />
+        <select v-model="domainStatusFilter" class="bz-input h-8 px-2.5 text-[12px]">
+          <option value="ALL">全部状态</option>
+          <option value="ACTIVE">仅启用</option>
+          <option value="DISABLED">仅停用</option>
+        </select>
+        <span class="ml-auto text-[11.5px] text-slate-500 tabular">共 {{ filteredDomains.length }} 个行业域</span>
+      </div>
+
+      <div class="flex-1 overflow-auto">
+        <table class="w-full text-left border-collapse">
+          <thead class="bg-[#F8FAFC] sticky top-0 z-10 border-b border-slate-200 text-[11.5px] font-semibold text-slate-500 whitespace-nowrap">
+            <tr>
+              <th class="py-2.5 px-4">行业域</th>
+              <th class="py-2.5 px-3">业务说明</th>
+              <th class="py-2.5 px-3 w-[84px] text-right">排序</th>
+              <th class="py-2.5 px-3 w-[124px] text-right">引用统计</th>
+              <th class="py-2.5 px-3 w-[88px]">状态</th>
+              <th class="py-2.5 px-4 w-[168px] text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 text-[12.5px]">
+            <tr v-if="filteredDomains.length === 0">
+              <td colspan="6" class="py-12 text-center text-slate-400">暂无匹配的行业域配置</td>
+            </tr>
+            <tr v-for="d in filteredDomains" :key="d.domainCode" class="hover:bg-[#F8FAFC] transition">
+              <td class="py-3 px-4 max-w-[240px]">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="font-semibold text-slate-900 truncate">{{ d.domainName }}</span>
+                  <span v-if="d.isSystem" class="bz-tag text-[10px] shrink-0">内置</span>
+                </div>
+                <div class="text-[11px] font-mono text-slate-400 mt-0.5 truncate">{{ d.domainCode }}</div>
+              </td>
+              <td class="py-3 px-3 max-w-[340px]">
+                <p class="text-[12px] text-slate-600 truncate" :title="d.description || ''">
+                  {{ d.description || '—' }}
+                </p>
+              </td>
+              <td class="py-3 px-3 text-right tabular text-slate-600 whitespace-nowrap">{{ d.sortOrder }}</td>
+              <td class="py-3 px-3 text-right tabular text-slate-600 whitespace-nowrap">
+                <span>本体 {{ d.objectTypeCount }}</span>
+                <span class="text-slate-300 mx-1">·</span>
+                <span>沙盘 {{ d.simCount }}</span>
+              </td>
+              <td class="py-3 px-3 whitespace-nowrap">
+                <span class="bz-tag" :class="d.status === 'ACTIVE' ? 'bz-tag-status-ok' : ''">
+                  {{ d.status === 'ACTIVE' ? '启用' : '停用' }}
+                </span>
+              </td>
+              <td class="py-3 px-4 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                  <button type="button" class="bz-btn-ghost h-7 px-2 text-[11.5px] text-blue-700 hover:bg-blue-50" @click="openEditDomain(d)">
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    class="bz-btn-ghost h-7 px-2 text-[11.5px]"
+                    :class="d.status === 'ACTIVE' ? 'text-amber-700' : 'text-emerald-700'"
+                    :disabled="d.domainCode === 'GENERAL'"
+                    @click="toggleDomainStatus(d)"
+                  >
+                    {{ d.status === 'ACTIVE' ? '停用' : '启用' }}
+                  </button>
+                  <button
+                    v-if="!d.isSystem"
+                    type="button"
+                    class="bz-btn-ghost h-7 px-2 text-[11.5px] text-rose-700"
+                    @click="confirmDeleteDomain(d)"
+                  >
+                    删除
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
@@ -874,6 +967,69 @@
         </div>
       </div>
     </div>
+
+    <!-- =================================================================
+         MODAL 6: 新建 / 编辑行业域
+         ================================================================= -->
+    <div v-if="domainModalOpen" class="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4" @click.self="domainModalOpen = false">
+      <div class="w-full max-w-lg glass-modal p-5 space-y-4 animate-in">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+          <h3 class="text-[15px] font-semibold text-slate-900">
+            {{ editingDomain ? `编辑行业域：${domainForm.domainName}` : '新建行业域' }}
+          </h3>
+          <button type="button" class="bz-btn-ghost w-7 h-7 text-slate-400" @click="domainModalOpen = false">✕</button>
+        </div>
+
+        <div class="space-y-3 text-[12.5px]">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="space-y-1">
+              <span class="font-medium text-slate-700">行业域编码 (domainCode) *</span>
+              <input
+                v-model="domainForm.domainCode"
+                :disabled="editingDomain"
+                placeholder="例如：ENERGY / PORT"
+                class="bz-input w-full h-9 px-3 font-mono uppercase"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="font-medium text-slate-700">行业域名称 (domainName) *</span>
+              <input
+                v-model="domainForm.domainName"
+                placeholder="例如：新能源充电站"
+                class="bz-input w-full h-9 px-3"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="font-medium text-slate-700">排序号</span>
+              <input v-model.number="domainForm.sortOrder" type="number" class="bz-input w-full h-9 px-3 tabular" />
+            </label>
+            <label class="space-y-1">
+              <span class="font-medium text-slate-700">状态</span>
+              <select v-model="domainForm.status" class="bz-input w-full h-9 px-2.5" :disabled="domainForm.domainCode === 'GENERAL'">
+                <option value="ACTIVE">启用</option>
+                <option value="DISABLED">停用</option>
+              </select>
+            </label>
+          </div>
+          <label class="block space-y-1">
+            <span class="font-medium text-slate-700">业务说明</span>
+            <textarea
+              v-model="domainForm.description"
+              rows="2"
+              placeholder="简述该行业域覆盖的业务板块与资产场景"
+              class="bz-input w-full px-3 py-2 resize-none"
+            ></textarea>
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <button type="button" class="bz-btn-secondary h-8 px-4 text-[12px]" @click="domainModalOpen = false">取消</button>
+          <button type="button" class="bz-btn-primary h-8 px-4 text-[12px]" :disabled="saving" @click="submitDomain">
+            {{ saving ? '保存中...' : '保存行业域' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -934,9 +1090,21 @@ interface CatalogItem {
   description: string
 }
 
+interface IndustryDomainItem {
+  id: number
+  domainCode: string
+  domainName: string
+  description: string
+  sortOrder: number
+  isSystem: boolean
+  status: string
+  objectTypeCount: number
+  simCount: number
+}
+
 const auth = useAuthStore()
 
-const activeTab = ref<'users' | 'roles' | 'departments'>('users')
+const activeTab = ref<'users' | 'roles' | 'departments' | 'domains'>('users')
 const loading = ref(false)
 const saving = ref(false)
 
@@ -945,6 +1113,9 @@ const totalUsersCount = ref(0)
 const roles = ref<RoleItem[]>([])
 const deptFlat = ref<OrgDeptNode[]>([])
 const deptTree = ref<OrgDeptNode[]>([])
+const domains = ref<IndustryDomainItem[]>([])
+const domainKeyword = ref('')
+const domainStatusFilter = ref<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL')
 
 // Tree Expand States (independent per tree for crisp UX)
 const userTreeExpanded = ref<Set<string>>(new Set())
@@ -1026,6 +1197,16 @@ const resetPwdModalOpen = ref(false)
 const resetPwdTarget = ref<UserItem | null>(null)
 const resetPwdValue = ref('Baize@2026')
 
+const domainModalOpen = ref(false)
+const editingDomain = ref(false)
+const domainForm = reactive({
+  domainCode: '',
+  domainName: '',
+  description: '',
+  sortOrder: 50,
+  status: 'ACTIVE'
+})
+
 // --- Recursive Tree Filter Helper ---
 function filterOrgTree(nodes: OrgDeptNode[], keyword: string): OrgDeptNode[] {
   const kw = keyword.trim().toLowerCase()
@@ -1089,6 +1270,19 @@ const filteredRoles = computed(() => {
       r.roleCode.toLowerCase().includes(kw) ||
       r.description.toLowerCase().includes(kw)
   )
+})
+
+const filteredDomains = computed(() => {
+  const kw = domainKeyword.value.trim().toLowerCase()
+  return domains.value.filter((d) => {
+    if (domainStatusFilter.value !== 'ALL' && d.status !== domainStatusFilter.value) return false
+    if (!kw) return true
+    return (
+      d.domainName.toLowerCase().includes(kw) ||
+      d.domainCode.toLowerCase().includes(kw) ||
+      (d.description || '').toLowerCase().includes(kw)
+    )
+  })
 })
 
 function toggleExpandSet(target: Set<string>, code: string) {
@@ -1234,6 +1428,11 @@ async function loadRoles() {
   roles.value = res.data.data || []
 }
 
+async function loadDomains() {
+  const res = await http.get<ApiResponse<IndustryDomainItem[]>>('/iam/domains')
+  domains.value = res.data.data || []
+}
+
 async function loadUsers() {
   const params: Record<string, string> = {}
   if (userFilter.keyword.trim()) params.keyword = userFilter.keyword.trim()
@@ -1250,9 +1449,9 @@ async function loadUsers() {
 async function reloadAll() {
   loading.value = true
   try {
-    await Promise.all([loadCatalog(), loadDepartments(), loadRoles(), loadUsers()])
+    await Promise.all([loadCatalog(), loadDepartments(), loadRoles(), loadUsers(), loadDomains()])
   } catch (err) {
-    auth.showToast(extractErrorMessage(err, '加载组织与权限数据失败'), 'danger')
+    auth.showToast(extractErrorMessage(err, '加载系统管理数据失败'), 'danger')
   } finally {
     loading.value = false
   }
@@ -1457,7 +1656,7 @@ async function submitRole() {
       auth.showToast(`已创建自定义角色 [${roleForm.roleName}]`, 'success')
     }
     roleModalOpen.value = false
-    await Promise.all([loadRoles(), loadUsers(), auth.refreshCurrentUser()])
+    await Promise.all([loadRoles(), loadUsers(), auth.refreshCurrentUser(), auth.loadRoleOptions()])
   } catch (err) {
     auth.showToast(extractErrorMessage(err, '保存角色失败'), 'danger')
   } finally {
@@ -1470,7 +1669,7 @@ async function confirmDeleteRole(r: RoleItem) {
   try {
     await http.delete(`/iam/roles/${r.roleCode}`)
     auth.showToast(`已删除角色 [${r.roleName}]`, 'success')
-    await loadRoles()
+    await Promise.all([loadRoles(), auth.loadRoleOptions()])
   } catch (err) {
     auth.showToast(extractErrorMessage(err, '删除角色失败'), 'danger')
   }
@@ -1549,6 +1748,84 @@ async function confirmDeleteDept(d: OrgDeptNode) {
     await Promise.all([loadDepartments(), auth.loadDeptOptions()])
   } catch (err) {
     auth.showToast(extractErrorMessage(err, '删除部门失败'), 'danger')
+  }
+}
+
+// --- Industry Domain CRUD ---
+function openCreateDomain() {
+  editingDomain.value = false
+  domainForm.domainCode = ''
+  domainForm.domainName = ''
+  domainForm.description = ''
+  domainForm.sortOrder = (domains.value.length + 1) * 10
+  domainForm.status = 'ACTIVE'
+  domainModalOpen.value = true
+}
+
+function openEditDomain(d: IndustryDomainItem) {
+  editingDomain.value = true
+  domainForm.domainCode = d.domainCode
+  domainForm.domainName = d.domainName
+  domainForm.description = d.description || ''
+  domainForm.sortOrder = d.sortOrder
+  domainForm.status = d.status
+  domainModalOpen.value = true
+}
+
+async function submitDomain() {
+  if (!domainForm.domainCode.trim() || !domainForm.domainName.trim()) {
+    auth.showToast('请填写行业域编码与名称', 'amber')
+    return
+  }
+  saving.value = true
+  try {
+    const payload = {
+      domainCode: domainForm.domainCode.trim().toUpperCase(),
+      domainName: domainForm.domainName.trim(),
+      description: domainForm.description.trim(),
+      sortOrder: Number(domainForm.sortOrder) || 50,
+      status: domainForm.status
+    }
+    if (editingDomain.value) {
+      await http.put(`/iam/domains/${encodeURIComponent(payload.domainCode)}`, payload)
+      auth.showToast(`已更新行业域 [${payload.domainName}]`, 'success')
+    } else {
+      await http.post('/iam/domains', payload)
+      auth.showToast(`已新建行业域 [${payload.domainName}]`, 'success')
+    }
+    domainModalOpen.value = false
+    await Promise.all([loadDomains(), auth.loadDomainOptions()])
+  } catch (err) {
+    auth.showToast(extractErrorMessage(err, '保存行业域失败'), 'danger')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleDomainStatus(d: IndustryDomainItem) {
+  const nextStatus = d.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  try {
+    await http.put(`/iam/domains/${encodeURIComponent(d.domainCode)}`, {
+      domainName: d.domainName,
+      description: d.description,
+      sortOrder: d.sortOrder,
+      status: nextStatus
+    })
+    auth.showToast(`行业域 [${d.domainName}] 已${nextStatus === 'ACTIVE' ? '启用' : '停用'}`, 'success')
+    await Promise.all([loadDomains(), auth.loadDomainOptions()])
+  } catch (err) {
+    auth.showToast(extractErrorMessage(err, '更新行业域状态失败'), 'danger')
+  }
+}
+
+async function confirmDeleteDomain(d: IndustryDomainItem) {
+  if (!window.confirm(`确认删除行业域「${d.domainName}（${d.domainCode}）」？`)) return
+  try {
+    await http.delete(`/iam/domains/${encodeURIComponent(d.domainCode)}`)
+    auth.showToast(`已删除行业域 [${d.domainName}]`, 'success')
+    await Promise.all([loadDomains(), auth.loadDomainOptions()])
+  } catch (err) {
+    auth.showToast(extractErrorMessage(err, '删除行业域失败'), 'danger')
   }
 }
 

@@ -30,10 +30,11 @@ public class RoleService {
     public List<Map<String, Object>> listRoleOptions() {
         return jdbcTemplate.query(
                 """
-                SELECT role_code, role_name, role_category, sod_readonly, is_system, default_row_scope_mode
+                SELECT role_code, role_name, role_category, sod_readonly, is_system,
+                       default_row_scope_mode, default_actions::text AS default_actions
                 FROM sys_role
                 WHERE status = 'ACTIVE'
-                ORDER BY id ASC
+                ORDER BY is_system DESC, id ASC
                 """,
                 (rs, rowNum) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -43,6 +44,7 @@ public class RoleService {
                     row.put("sodReadonly", rs.getBoolean("sod_readonly"));
                     row.put("isSystem", rs.getBoolean("is_system"));
                     row.put("defaultRowScopeMode", rs.getString("default_row_scope_mode"));
+                    row.put("defaultActions", parseStringList(rs.getString("default_actions")));
                     return row;
                 }
         );

@@ -1,6 +1,5 @@
 package com.baize.extraction;
 
-import com.alibaba.excel.EasyExcel;
 import com.baize.agent.OpenAiCompatibleLlmClient;
 import com.baize.audit.AuditLogService;
 import com.baize.common.BizException;
@@ -18,25 +17,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.util.*;
-import java.util.regex.Pattern;
 
 /**
  * 萃取工作台引擎（仅数智配置管理员可见）：
- * 1. EasyExcel 真实上传解析与脏数据体检；
- * 2. 调用公司 deep 大模型（+ 离线确定性兜底）生成四合一结构化草稿并落库；
+ * 1. 多模态素材上传解析（录音归档、PDF/Word/文本抽取、Excel 脏数据体检）；
+ * 2. 调用公司大模型（deep / fast）生成五合一结构化 JSON 草稿（图元本体、本体关系、Action 动态表单、SpEL 合规规章、What-If 双方案沙盘）并落库；
  * 3. SpEL 沙箱毫秒级扫描全平台在途工单计算新规影响面；
- * 4. 单一数据库事务正式发布写入本体/规章/沙盘/知识库/轻托管实例。
+ * 4. 单一数据库事务正式发布写入本体/关系/Action 表单/规章/沙盘/知识库/轻托管实例。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ExtractionService {
-
-    private static final Pattern PLATE_PATTERN = Pattern.compile("^[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][·•\\-]?[A-Z0-9]{5,6}$");
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -44,270 +38,317 @@ public class ExtractionService {
     private final SpelRuleEngine spelRuleEngine;
     private final OntologyKernelService ontologyKernelService;
     private final AuditLogService auditLogService;
+    private final MaterialParserService materialParserService;
 
     public List<Map<String, Object>> listPresets() {
         return List.of(
-                preset("water", "水务泵站调研包", "WATER", "跨行业 10 秒复用",
+                preset("water", "水务泵站调研包", "WATER", "跨行业复用",
                         "北一加压泵站跟岗访谈录音.mp3",
                         "“末梢压力一旦掉破 0.28MPa 超过 3 分钟，绝对不能让主泵超温硬扛，必须切 3# 备用机组保压并派抢修班检查变频器。”",
                         "水务运字〔2026〕07号 红头文件.pdf",
                         "城市供水加压泵站应急保压调度规程第 7 条：出口压力骤降跌破 0.28MPa 持续 3 分钟以上时，优先启用健康度达标备用机组，15 分钟内完成抢修派单留痕。",
                         "SCADA 监测库表结构 DDL",
                         "scada_pump_alarm(pump_id, station_id, pressure_mpa, inverter_temp, alarm_level)"),
-                preset("bus", "公交新红头文件", "TRANSIT", "新规编译上线",
+                preset("bus", "公交新红头文件", "TRANSIT", "新规编译",
                         "城西场站早高峰调度复盘录音.mp3",
                         "“以后早高峰纯电顶班车电量红线必须卡死 60%，低于 60% 的车绝不能顶 K12 干线，避免半路趴窝二次救援。”",
                         "交集安字〔2026〕12号 红头文件.pdf",
                         "集团新能源公交运营安全红线第 12 条：顶班纯电备用车 SOC 严禁低于 60%，未填写预计恢复时间须自动锁入交接班待办。",
                         "排班与机务视图结构",
                         "v_bus_standby(plate_no, depot_id, soc_pct, run_status)"),
-                preset("excel", "无数字化 Excel 起手包", "TRANSIT", "零帧起手轻托管",
+                preset("excel", "无数字化 Excel 起手包", "TRANSIT", "轻托管台账",
                         "老车队班组长口述交接现状.mp3",
                         "“我们老车队没上 ERP，台账全在 Excel 和纸质本里，经常车牌输错、维修记录断层，月底上报还要人工重新拼表。”",
                         "基层台账规范化托管指引.pdf",
                         "上传混乱 Excel 自动执行空行、车牌正则、重复主键体检，一键托管为带权限、带审计的活本体，并随时支持导出标准 Excel。",
-                        "基层原始台账_2026Q4.xlsx（支持右侧直接上传你的真实表格）",
+                        "基层原始台账_2026Q4.xlsx",
                         "列头：资产/车牌号, 故障或状态描述, 优先级, 所属场站（可空，自动按当前账号补齐）")
         );
     }
 
     /**
-     * 真实解析上传的 .xlsx / .xls / .csv 台账文件并执行脏数据体检。
+     * 统一多模态素材上传解析（录音 / PDF / DOCX / TXT / MD / SQL / JSON / Excel / CSV）。
+     */
+    public Map<String, Object> parseUploadedMaterial(MultipartFile file, UserContext ctx) {
+        return materialParserService.parseUploadedMaterial(file, ctx);
+    }
+
+    public MaterialParserService.StoredMaterialFile loadStoredMaterial(String materialId) {
+        return materialParserService.loadStoredMaterial(materialId);
+    }
+
+    /**
+     * 兼容旧版 /upload-excel 接口。
      */
     public Map<String, Object> inspectUploadedExcel(MultipartFile file, UserContext ctx) {
         if (file == null || file.isEmpty()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "请先选择需要体检的 Excel (.xlsx/.xls) 或 CSV 文件");
         }
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.xlsx";
-        String lower = fileName.toLowerCase(Locale.ROOT);
-
-        List<Map<Integer, String>> rawRows = new ArrayList<>();
         try {
-            if (lower.endsWith(".csv")) {
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        String[] parts = line.split(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", -1);
-                        Map<Integer, String> rowMap = new LinkedHashMap<>();
-                        for (int i = 0; i < parts.length; i++) {
-                            rowMap.put(i, parts[i].replaceAll("^\"|\"$", "").trim());
-                        }
-                        rawRows.add(rowMap);
-                    }
-                }
-            } else {
-                List<Map<Integer, String>> read = EasyExcel.read(file.getInputStream()).headRowNumber(0).sheet().doReadSync();
-                if (read != null) {
-                    rawRows.addAll(read);
-                }
-            }
-        } catch (Exception e) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "文件解析失败，请确认是有效的 .xlsx/.xls/.csv 文件: " + e.getMessage());
+            return materialParserService.inspectExcelBytes(fileName, file.getBytes(), ctx);
+        } catch (IOException e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "读取文件失败: " + e.getMessage());
         }
+    }
 
-        if (rawRows.isEmpty()) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "上传的文件内容为空");
-        }
-
-        // 第一行为表头
-        Map<Integer, String> headerRow = rawRows.get(0);
-        List<String> headers = new ArrayList<>();
-        int colCount = headerRow.keySet().stream().mapToInt(Integer::intValue).max().orElse(0) + 1;
-        for (int c = 0; c < colCount; c++) {
-            String h = headerRow.getOrDefault(c, "列" + (c + 1));
-            headers.add(h == null || h.isBlank() ? "列" + (c + 1) : h.trim());
-        }
-
-        int blankRowCount = 0;
-        int duplicateCount = 0;
-        int autoFilledDepotCount = 0;
-        int formatWarningCount = 0;
-        Set<String> seenKeys = new HashSet<>();
-        List<String> issues = new ArrayList<>();
-        List<Map<String, Object>> cleanedRows = new ArrayList<>();
-
-        for (int i = 1; i < rawRows.size(); i++) {
-            Map<Integer, String> row = rawRows.get(i);
-            boolean allBlank = row == null || row.values().stream().allMatch(v -> v == null || v.isBlank());
-            if (allBlank) {
-                blankRowCount++;
-                issues.add("第 " + (i + 1) + " 行：空行（已自动清理）");
-                continue;
-            }
-            Map<String, Object> record = new LinkedHashMap<>();
-            for (int c = 0; c < headers.size(); c++) {
-                String val = row.get(c);
-                record.put(headers.get(c), val != null ? val.trim() : "");
-            }
-
-            String primaryKey = String.valueOf(record.values().iterator().next()).trim();
-            if (!primaryKey.isEmpty() && !seenKeys.add(primaryKey)) {
-                duplicateCount++;
-                issues.add("第 " + (i + 1) + " 行：主键 [" + primaryKey + "] 重复（已标红合并去重）");
-                continue;
-            }
-            // 车牌格式检测（仅当列名含车牌/资产且长度接近车牌时提示）
-            if (!headers.isEmpty() && (headers.get(0).contains("车牌") || headers.get(0).contains("plate"))
-                    && !primaryKey.isEmpty() && !PLATE_PATTERN.matcher(primaryKey).matches()) {
-                formatWarningCount++;
-                issues.add("第 " + (i + 1) + " 行：车牌号 [" + primaryKey + "] 格式疑似异常，请人工复核");
-            }
-
-            boolean hasDepot = record.entrySet().stream()
-                    .anyMatch(e -> (e.getKey().contains("场站") || e.getKey().toLowerCase().contains("depot"))
-                            && !String.valueOf(e.getValue()).isBlank());
-            if (!hasDepot) {
-                autoFilledDepotCount++;
-                record.put("所属场站", ctx.getDepotName());
-                record.put("depotId", ctx.getDepotId());
-            }
-            cleanedRows.add(record);
-        }
-
-        if (issues.isEmpty()) {
-            issues.add("体检通过：未检出空行或重复主键，数据规范度 100%");
-        }
-
-        Map<String, Object> report = new LinkedHashMap<>();
-        report.put("fileName", fileName);
-        report.put("headers", headers);
-        report.put("totalDataRows", Math.max(0, rawRows.size() - 1));
-        report.put("validRows", cleanedRows.size());
-        report.put("blankRowCount", blankRowCount);
-        report.put("duplicateCount", duplicateCount);
-        report.put("formatWarningCount", formatWarningCount);
-        report.put("autoFilledDepotCount", autoFilledDepotCount);
-        report.put("issues", issues);
-        report.put("cleanedRows", cleanedRows.stream().limit(50).toList());
-        report.put("schemaSummary", "Excel[" + fileName + "](" + String.join(", ", headers) + ") · 有效行 " + cleanedRows.size() + " 条");
-        return report;
+    @FunctionalInterface
+    public interface StreamEventEmitter {
+        void emit(String eventType, Object data);
     }
 
     /**
-     * 调用公司 deep 大模型（+ 离线确定性兜底）萃取四合一结构化配置草稿并持久化到 extraction_draft。
+     * 调用公司大模型（deep / fast，失败时兜底）将上传的录音、文档、表格与文字萃取为五合一结构化配置草稿并持久化到 extraction_draft。
      */
     @Transactional
     public Map<String, Object> extractFourInOneDraft(Map<String, Object> req, UserContext ctx) {
+        return extractFourInOneDraftInternal(req, ctx, null);
+    }
+
+    /**
+     * 流式萃取：实时推送阶段状态、大模型思考过程 (reasoning_content) 与结构化 JSON 生成进度，完成后落库并推送 done 事件。
+     */
+    public Map<String, Object> extractFourInOneDraftStream(
+            Map<String, Object> req, UserContext ctx, StreamEventEmitter emitter) {
+        return extractFourInOneDraftInternal(req, ctx, emitter);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> extractFourInOneDraftInternal(
+            Map<String, Object> req, UserContext ctx, StreamEventEmitter emitter) {
         String presetId = strOr(req.get("presetId"), "custom");
-        String industryDomain = strOr(req.get("industryDomain"), "water".equals(presetId) ? "WATER" : "TRANSIT");
+        DomainInfo domainInfo = resolveIndustryDomain(req.get("industryDomain"));
+        String industryDomain = domainInfo.domainCode();
+        String preferredModel = strOr(req.get("model"), "deep");
+        String customTitle = strOr(req.get("draftTitle"), "");
+
+        String freeText = strOr(req.get("freeText"), "");
         String audioText = strOr(req.get("audioText"), "");
         String docText = strOr(req.get("docText"), "");
         String schemaText = strOr(req.get("schemaText"), "");
-        String draftTitle = strOr(req.get("draftTitle"),
-                "water".equals(presetId) ? "水务加压泵站应急抢修四合一萃取草稿"
-                        : "excel".equals(presetId) ? "无数字化基层 Excel 轻托管四合一草稿"
-                        : "公交运营安全规章与本体四合一萃取草稿");
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> uploadedRows = req.get("cleanedRows") instanceof List<?> l
+        List<Map<String, Object>> materials = req.get("materials") instanceof List<?> l
                 ? (List<Map<String, Object>>) l : List.of();
-
-        String systemPrompt = """
-                你是「白泽」国企通用业务协同平台的「萃取工作台」专家引擎。
-                请根据一线访谈录音、红头文件原文与老系统表结构/Excel，萃取为标准 JSON（不要输出多余解释，只输出合法 JSON 对象），结构必须严格如下：
-                {
-                  "draftTitle": "草稿标题",
-                  "objectTypes": [
-                    {
-                      "typeCode": "英文驼峰编码如 WaterPump",
-                      "typeName": "中文名称",
-                      "industryDomain": "WATER 或 TRANSIT",
-                      "adapterMode": "HOSTED_LEDGER 或 MOCK_LEGACY",
-                      "fieldSchema": [{"key": "字段英文", "label": "字段中文"}]
-                    }
-                  ],
-                  "rule": {
-                    "ruleCode": "RULE-XXX-01",
-                    "ruleName": "规章简称",
-                    "kbId": "KB_WATER_OPS 或 KB_BUS_SAFE",
-                    "docRefNo": "红头文件文号",
-                    "originalText": "红头文件原文条款",
-                    "spelExpression": "合法的Spring SpEL布尔表达式，使用 #incident / #form / #row 变量，禁止使用 T(...)",
-                    "enforcementLevel": "HARD_BLOCK",
-                    "boundActionCode": "ACTION_DISPATCH_WORKORDER",
-                    "violationMessage": "触发拦截时的中文提示"
-                  },
-                  "simulation": {
-                    "simCode": "SIM_XXX",
-                    "simName": "双方案沙盘名称",
-                    "industryDomain": "WATER 或 TRANSIT",
-                    "triggerObjectType": "Incident",
-                    "summary": "方案A vs 方案B 简述",
-                    "strategyConfig": {
-                      "simCode": "SIM_XXX",
-                      "triggerObject": "Incident",
-                      "plans": [
-                        {
-                          "planId": "PLAN_A",
-                          "title": "方案A标题",
-                          "metrics": [{"label": "影响范围", "expr": "0", "unit": "户/人"}, {"label": "额外成本", "expr": "340", "unit": "元"}],
-                          "checkRules": ["RULE-XXX-01"],
-                          "bindAction": "ACTION_DISPATCH_WORKORDER"
-                        },
-                        {
-                          "planId": "PLAN_B",
-                          "title": "方案B标题",
-                          "metrics": [{"label": "影响范围", "expr": "1200", "unit": "户/人"}, {"label": "额外成本", "expr": "0", "unit": "元"}],
-                          "checkRules": [],
-                          "bindAction": "ACTION_DISPATCH_WORKORDER"
-                        }
-                      ]
-                    }
-                  },
-                  "experience": {
-                    "experienceTitle": "一线老师傅经验标题",
-                    "experienceContent": "提炼后的可复用排障或处置步骤",
-                    "savedMinutes": 90
-                  }
+        List<Map<String, Object>> uploadedRows = new ArrayList<>();
+        if (req.get("cleanedRows") instanceof List<?> l) {
+            for (Object row : l) {
+                if (row instanceof Map<?, ?> m) {
+                    uploadedRows.add((Map<String, Object>) m);
                 }
-                """;
-
-        String userPrompt = String.format(
-                "行业域：%s\n【访谈录音转写】：%s\n【红头文件】：%s\n【表结构/Excel信息】：%s",
-                industryDomain, audioText, docText, schemaText
-        );
-
-        long startMs = System.currentTimeMillis();
-        OpenAiCompatibleLlmClient.LlmResponse llmResp = llmClient.chatDeep(systemPrompt, userPrompt);
-        Map<String, Object> draftPayload = null;
-        boolean llmUsed = false;
-        String usedModel = "deterministic-fallback";
-
-        if (llmResp.success()) {
-            Optional<JsonNode> parsedOpt = llmClient.parseJsonContent(llmResp.content());
-            if (parsedOpt.isPresent()) {
-                draftPayload = objectMapper.convertValue(parsedOpt.get(), new TypeReference<>() {});
-                llmUsed = true;
-                usedModel = llmResp.model();
             }
         }
 
-        if (draftPayload == null) {
-            draftPayload = buildDeterministicFallbackPayload(presetId, industryDomain, draftTitle, docText);
-        } else {
-            // 校验 LLM 生成的 SpEL 表达式是否合法；若不合法则替换为安全可执行表达式
-            @SuppressWarnings("unchecked")
-            Map<String, Object> ruleMap = draftPayload.get("rule") instanceof Map<?, ?> m
-                    ? (Map<String, Object>) m : null;
-            if (ruleMap != null) {
-                String expr = strOr(ruleMap.get("spelExpression"), "");
-                if (!spelRuleEngine.validateSyntax(expr).valid()) {
-                    ruleMap.put("spelExpression", defaultSpelForDomain(presetId, industryDomain));
+        // 查询当前行业域下已有的元本体与 Action 列表，供大模型建模时对齐关联关系
+        List<String> existingDomainTypes = jdbcTemplate.query(
+                "SELECT type_code, type_name FROM onto_object_type WHERE industry_domain = ? OR industry_domain = 'GENERAL' ORDER BY id ASC LIMIT 20",
+                (rs, rowNum) -> rs.getString("type_code") + "(" + rs.getString("type_name") + ")",
+                industryDomain
+        );
+
+        // 汇总所有上传素材（录音转写、文档正文、表格结构与样本行）与用户输入文字
+        StringBuilder combinedPrompt = new StringBuilder();
+        List<Map<String, Object>> sourceMaterialRecords = new ArrayList<>();
+        StringBuilder docAccumulator = new StringBuilder();
+
+        combinedPrompt.append("目标行业域：").append(domainInfo.domainName())
+                .append(" (").append(industryDomain).append(")");
+        if (!domainInfo.description().isBlank()) {
+            combinedPrompt.append(" — ").append(domainInfo.description());
+        }
+        combinedPrompt.append("\n");
+        if (!existingDomainTypes.isEmpty()) {
+            combinedPrompt.append("该行业域已有图元本体（可用于建立 linkTypes 关联）：")
+                    .append(String.join("、", existingDomainTypes)).append("\n");
+        }
+        if (!customTitle.isBlank()) {
+            combinedPrompt.append("用户指定主题：").append(customTitle).append("\n");
+        }
+
+        for (Map<String, Object> mat : materials) {
+            String matName = strOr(mat.get("fileName"), "未命名素材");
+            String category = strOr(mat.get("category"), "DOCUMENT").toUpperCase(Locale.ROOT);
+            String matText = strOr(mat.get("extractedText"), "");
+            String transcript = strOr(mat.get("transcript"), "");
+            String effectiveText = !transcript.isBlank() ? transcript : matText;
+
+            Map<String, Object> storedMeta = new LinkedHashMap<>();
+            storedMeta.put("materialId", strOr(mat.get("materialId"), ""));
+            storedMeta.put("fileName", matName);
+            storedMeta.put("category", category);
+            storedMeta.put("extension", strOr(mat.get("extension"), ""));
+            storedMeta.put("sizeBytes", mat.get("sizeBytes"));
+            storedMeta.put("charCount", effectiveText.length());
+            if (mat.get("audioUrl") != null) {
+                storedMeta.put("audioUrl", mat.get("audioUrl"));
+            }
+            if (mat.get("durationSeconds") != null) {
+                storedMeta.put("durationSeconds", mat.get("durationSeconds"));
+            }
+            sourceMaterialRecords.add(storedMeta);
+
+            if (!effectiveText.isBlank()) {
+                String sectionLabel = switch (category) {
+                    case "AUDIO" -> "录音转写";
+                    case "SPREADSHEET" -> "表格台账";
+                    default -> "上传文档";
+                };
+                combinedPrompt.append("\n【").append(sectionLabel).append(" · ").append(matName).append("】\n");
+                combinedPrompt.append(trimToMax(effectiveText, 8000)).append("\n");
+                if ("DOCUMENT".equals(category)) {
+                    docAccumulator.append(effectiveText).append("\n");
+                }
+            } else if ("AUDIO".equals(category)) {
+                combinedPrompt.append("\n【录音附件 · ").append(matName).append("】（客户已上传原始录音文件，未附转写文本）\n");
+            }
+
+            if (uploadedRows.isEmpty() && mat.get("excelReport") instanceof Map<?, ?> rep
+                    && rep.get("cleanedRows") instanceof List<?> rows) {
+                for (Object r : rows) {
+                    if (r instanceof Map<?, ?> rm) {
+                        uploadedRows.add((Map<String, Object>) rm);
+                    }
                 }
             }
+        }
+
+        if (!freeText.isBlank()) {
+            combinedPrompt.append("\n【客户补充业务文字 / 调研纪要】\n").append(trimToMax(freeText, 8000)).append("\n");
+            sourceMaterialRecords.add(Map.of(
+                    "category", "TEXT",
+                    "fileName", "文字输入",
+                    "charCount", freeText.length()
+            ));
+        }
+        if (!audioText.isBlank()) {
+            combinedPrompt.append("\n【一线访谈录音转写】\n").append(trimToMax(audioText, 4000)).append("\n");
+            sourceMaterialRecords.add(Map.of("category", "AUDIO_TEXT", "fileName", "访谈转写", "charCount", audioText.length()));
+        }
+        if (!docText.isBlank()) {
+            combinedPrompt.append("\n【制度/红头文件条款】\n").append(trimToMax(docText, 4000)).append("\n");
+            docAccumulator.append(docText).append("\n");
+            sourceMaterialRecords.add(Map.of("category", "DOC_TEXT", "fileName", "规章条款", "charCount", docText.length()));
+        }
+        if (!schemaText.isBlank()) {
+            combinedPrompt.append("\n【表结构 DDL / 台账字段】\n").append(trimToMax(schemaText, 4000)).append("\n");
+            sourceMaterialRecords.add(Map.of("category", "SCHEMA_TEXT", "fileName", "数据结构", "charCount", schemaText.length()));
+        }
+
+        boolean hasAnyMaterial = !materials.isEmpty() || !freeText.isBlank()
+                || !audioText.isBlank() || !docText.isBlank() || !schemaText.isBlank();
+        if (!hasAnyMaterial) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "请先上传录音/文件，或在文字区输入业务调研素材后再萃取");
+        }
+
+        String defaultTitle = !customTitle.isBlank()
+                ? customTitle
+                : domainInfo.domainName() + "业务萃取草稿";
+
+        String systemPrompt = buildExtractionSystemPrompt(industryDomain);
+        String userPrompt = combinedPrompt.toString();
+
+        if (emitter != null) {
+            emitter.emit("stage", Map.of(
+                    "stage", "PREPARE",
+                    "label", "已装载素材与行业域上下文",
+                    "domainName", domainInfo.domainName(),
+                    "materialCount", sourceMaterialRecords.size()
+            ));
+            emitter.emit("stage", Map.of(
+                    "stage", "THINKING",
+                    "label", ("fast".equalsIgnoreCase(preferredModel) ? "GLM" : "DeepSeek") + " 正在推理思考",
+                    "model", preferredModel
+            ));
+        }
+
+        long startMs = System.currentTimeMillis();
+        OpenAiCompatibleLlmClient.LlmResponse llmResp;
+        if (emitter != null) {
+            final boolean[] contentStarted = {false};
+            llmResp = llmClient.chatForExtractionStream(
+                    preferredModel,
+                    systemPrompt,
+                    userPrompt,
+                    rDelta -> emitter.emit("reasoning", Map.of("delta", rDelta)),
+                    cDelta -> {
+                        if (!contentStarted[0]) {
+                            contentStarted[0] = true;
+                            emitter.emit("stage", Map.of(
+                                    "stage", "GENERATING",
+                                    "label", "正在生成五合一结构化 JSON"
+                            ));
+                        }
+                        emitter.emit("content", Map.of("delta", cDelta));
+                    }
+            );
+        } else {
+            llmResp = llmClient.chatForExtraction(preferredModel, systemPrompt, userPrompt);
+        }
+
+        if (emitter != null) {
+            emitter.emit("stage", Map.of(
+                    "stage", "PERSISTING",
+                    "label", "校验 SpEL 规则并写入草稿库"
+            ));
+        }
+
+        Map<String, Object> draftPayload = null;
+        boolean llmUsed = false;
+        String usedModel = "deterministic-fallback";
+        String llmError = null;
+        int totalTokens = llmResp.totalTokens();
+        String reasoningContent = "";
+        String reasoningSummary = "";
+
+        if (llmResp.success()) {
+            Optional<JsonNode> parsedOpt = llmClient.parseJsonContent(llmResp.content());
+            if (parsedOpt.isEmpty() && llmResp.reasoningContent() != null && !llmResp.reasoningContent().isBlank()) {
+                parsedOpt = llmClient.parseJsonContent(llmResp.reasoningContent());
+            }
+            if (parsedOpt.isPresent() && parsedOpt.get().isObject()) {
+                draftPayload = objectMapper.convertValue(parsedOpt.get(), new TypeReference<>() {});
+                llmUsed = true;
+                usedModel = llmResp.model();
+                if (llmResp.reasoningContent() != null && !llmResp.reasoningContent().isBlank()) {
+                    String fullReasoning = llmResp.reasoningContent().trim();
+                    reasoningContent = trimToMax(fullReasoning, 8000);
+                    reasoningSummary = trimToMax(fullReasoning, 600);
+                }
+            } else {
+                llmError = "大模型返回内容未能解析为标准 JSON，已自动降级为结构化兜底模板";
+                log.warn("[Baize Extraction] LLM JSON parse failed. model={}, contentLen={}",
+                        llmResp.model(), llmResp.content() != null ? llmResp.content().length() : 0);
+            }
+        } else {
+            llmError = llmResp.errorMessage();
+            log.warn("[Baize Extraction] LLM call failed, using fallback. error={}", llmError);
+        }
+
+        if (draftPayload == null) {
+            draftPayload = buildDeterministicFallbackPayload(presetId, industryDomain, defaultTitle, docAccumulator.toString());
+        } else {
+            normalizeDraftPayload(draftPayload, presetId, industryDomain, defaultTitle, docAccumulator.toString());
         }
 
         if (!uploadedRows.isEmpty()) {
             draftPayload.put("hostedInstances", uploadedRows);
         }
 
-        String draftCode = "DRAFT-" + industryDomain + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String finalTitle = strOr(draftPayload.get("draftTitle"), draftTitle);
-        List<String> sources = List.of(
-                "访谈素材(" + audioText.length() + "字)",
-                "红头文件(" + docText.length() + "字)",
-                "数据结构(" + schemaText.length() + "字)"
-        );
+        Map<String, Object> extractMeta = new LinkedHashMap<>();
+        extractMeta.put("llmUsed", llmUsed);
+        extractMeta.put("model", usedModel);
+        extractMeta.put("elapsedMs", System.currentTimeMillis() - startMs);
+        extractMeta.put("totalTokens", totalTokens);
+        if (llmError != null) {
+            extractMeta.put("llmError", llmError);
+        }
+        if (!reasoningContent.isBlank()) {
+            extractMeta.put("reasoningContent", reasoningContent);
+            extractMeta.put("reasoningSummary", reasoningSummary);
+        }
+        draftPayload.put("_extractMeta", extractMeta);
+
+        String draftCode = "DRAFT-" + industryDomain + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+        String finalTitle = strOr(draftPayload.get("draftTitle"), defaultTitle);
 
         jdbcTemplate.update(
                 """
@@ -315,45 +356,67 @@ public class ExtractionService {
                     draft_code, draft_title, industry_domain, source_materials, draft_payload, impact_scan_result, status, created_by
                 ) VALUES (?, ?, ?, ?::jsonb, ?::jsonb, '{}'::jsonb, 'DRAFT', ?)
                 """,
-                draftCode, finalTitle, industryDomain, toJson(sources), toJson(draftPayload), ctx.getUserCode()
+                draftCode, finalTitle, industryDomain, toJson(sourceMaterialRecords), toJson(draftPayload), ctx.getUserCode()
         );
 
         auditLogService.recordAllowed(
                 ctx, "CONFIG_PUBLISH", "EXTRACTION_DRAFT:" + draftCode,
-                String.format("%s 在萃取工作台生成四合一草稿 [%s]（模型：%s）", ctx.getDisplayName(), draftCode, usedModel),
+                String.format("%s 在萃取工作台生成五合一草稿 [%s]（模型：%s，耗时：%dms）",
+                        ctx.getDisplayName(), draftCode, usedModel, System.currentTimeMillis() - startMs),
                 List.of(),
-                Map.of("draftCode", draftCode, "llmUsed", llmUsed, "model", usedModel)
+                Map.of("draftCode", draftCode, "llmUsed", llmUsed, "model", usedModel, "materialCount", sourceMaterialRecords.size())
         );
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("draftCode", draftCode);
         result.put("draftTitle", finalTitle);
         result.put("industryDomain", industryDomain);
+        result.put("industryDomainName", domainInfo.domainName());
         result.put("status", "DRAFT");
+        result.put("sourceMaterials", sourceMaterialRecords);
         result.put("draftPayload", draftPayload);
         result.put("llmUsed", llmUsed);
         result.put("model", usedModel);
+        result.put("totalTokens", totalTokens);
         result.put("elapsedMs", System.currentTimeMillis() - startMs);
+        result.put("llmError", llmError);
+        result.put("reasoningContent", reasoningContent);
+        result.put("reasoningSummary", reasoningSummary);
+        if (emitter != null) {
+            emitter.emit("done", result);
+        }
         return result;
     }
 
     public List<Map<String, Object>> listDrafts() {
+        return listDrafts(null);
+    }
+
+    public List<Map<String, Object>> listDrafts(String industryDomainFilter) {
+        boolean hasFilter = industryDomainFilter != null && !industryDomainFilter.isBlank()
+                && !"ALL".equalsIgnoreCase(industryDomainFilter.trim());
+        String sql = """
+                SELECT e.draft_code, e.draft_title, e.industry_domain,
+                       COALESCE(d.domain_name, e.industry_domain) AS industry_domain_name,
+                       e.source_materials::text AS source_materials,
+                       e.draft_payload::text AS draft_payload,
+                       e.impact_scan_result::text AS impact_scan_result,
+                       e.status, e.created_by, e.published_by, e.created_at, e.published_at
+                FROM extraction_draft e
+                LEFT JOIN sys_industry_domain d ON d.domain_code = e.industry_domain
+                """ + (hasFilter ? " WHERE e.industry_domain = ? " : "") + """
+                ORDER BY e.id DESC
+                LIMIT 100
+                """;
+        Object[] args = hasFilter ? new Object[]{industryDomainFilter.trim().toUpperCase(Locale.ROOT)} : new Object[]{};
         return jdbcTemplate.query(
-                """
-                SELECT draft_code, draft_title, industry_domain,
-                       source_materials::text AS source_materials,
-                       draft_payload::text AS draft_payload,
-                       impact_scan_result::text AS impact_scan_result,
-                       status, created_by, published_by, created_at, published_at
-                FROM extraction_draft
-                ORDER BY id DESC
-                LIMIT 30
-                """,
+                sql,
                 (rs, rowNum) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("draftCode", rs.getString("draft_code"));
                     row.put("draftTitle", rs.getString("draft_title"));
                     row.put("industryDomain", rs.getString("industry_domain"));
+                    row.put("industryDomainName", rs.getString("industry_domain_name"));
                     row.put("sourceMaterials", parseAny(rs.getString("source_materials"), List.of()));
                     row.put("draftPayload", parseAny(rs.getString("draft_payload"), Map.of()));
                     row.put("impactScanResult", parseAny(rs.getString("impact_scan_result"), Map.of()));
@@ -363,7 +426,8 @@ public class ExtractionService {
                     row.put("createdAt", rs.getObject("created_at") != null ? rs.getObject("created_at").toString() : null);
                     row.put("publishedAt", rs.getObject("published_at") != null ? rs.getObject("published_at").toString() : null);
                     return row;
-                }
+                },
+                args
         );
     }
 
@@ -376,12 +440,26 @@ public class ExtractionService {
         jdbcTemplate.update(
                 """
                 UPDATE extraction_draft
-                SET draft_title = ?, draft_payload = ?::jsonb, status = 'REVIEWED'
+                SET draft_title = ?, draft_payload = ?::jsonb, status = CASE WHEN status = 'PUBLISHED' THEN 'PUBLISHED' ELSE 'REVIEWED' END
                 WHERE draft_code = ?
                 """,
                 title, toJson(payload), draftCode
         );
         return loadDraftOrThrow(draftCode);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteDraft(String draftCode, UserContext ctx) {
+        int deleted = jdbcTemplate.update("DELETE FROM extraction_draft WHERE draft_code = ?", draftCode);
+        if (deleted == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "未找到萃取草稿: " + draftCode);
+        }
+        String traceId = auditLogService.recordAllowed(
+                ctx, "CONFIG_PUBLISH", "EXTRACTION_DRAFT:" + draftCode,
+                String.format("%s 删除萃取草稿 [%s]", ctx.getDisplayName(), draftCode),
+                List.of(), Map.of("draftCode", draftCode)
+        );
+        return Map.of("deleted", true, "draftCode", draftCode, "traceId", traceId);
     }
 
     /**
@@ -409,40 +487,112 @@ public class ExtractionService {
         return scanResult;
     }
 
+    @Transactional
+    public Map<String, Object> publishDraft(String draftCode, UserContext ctx) {
+        return publishDraft(draftCode, null, ctx);
+    }
+
     /**
-     * 单一数据库事务：把四合一萃取草稿正式写入线上本体/规章/沙盘/知识库与轻托管实例表。
+     * 单一数据库事务：按用户勾选清单把五合一萃取草稿选择性写入线上本体/关系/Action 表单/规章/沙盘/知识库与轻托管实例表。
+     * 当 selection 为空时默认全量发布（兼容旧调用）。
      */
     @Transactional
     @SuppressWarnings("unchecked")
-    public Map<String, Object> publishDraft(String draftCode, UserContext ctx) {
+    public Map<String, Object> publishDraft(String draftCode, Map<String, Object> selection, UserContext ctx) {
         Map<String, Object> draft = loadDraftOrThrow(draftCode);
         String domain = String.valueOf(draft.get("industryDomain"));
         Map<String, Object> payload = draft.get("draftPayload") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m : Map.of();
+                ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+
+        boolean hasExplicitSelection = selection != null && !selection.isEmpty();
+        Set<String> selectedObjectTypes = hasExplicitSelection && selection.containsKey("objectTypeCodes")
+                ? toUpperOrRawSet(selection.get("objectTypeCodes"), false) : null;
+        Set<String> selectedLinks = hasExplicitSelection && selection.containsKey("linkCodes")
+                ? toUpperOrRawSet(selection.get("linkCodes"), false) : null;
+        Set<String> selectedActions = hasExplicitSelection && selection.containsKey("actionCodes")
+                ? toUpperOrRawSet(selection.get("actionCodes"), true) : null;
+        boolean includeRule = !hasExplicitSelection || !selection.containsKey("includeRule")
+                || Boolean.TRUE.equals(selection.get("includeRule"));
+        boolean includeSimulation = !hasExplicitSelection || !selection.containsKey("includeSimulation")
+                || Boolean.TRUE.equals(selection.get("includeSimulation"));
+        boolean includeHostedInstances = !hasExplicitSelection || !selection.containsKey("includeHostedInstances")
+                || Boolean.TRUE.equals(selection.get("includeHostedInstances"));
 
         int publishedTypes = 0;
+        int publishedLinks = 0;
+        int publishedActions = 0;
         int publishedRules = 0;
         int publishedSims = 0;
         int publishedInstances = 0;
 
-        // 1. 发布元本体对象
+        // 1. 发布图元本体对象 (onto_object_type)
+        Set<String> publishedTypeCodes = new HashSet<>();
         if (payload.get("objectTypes") instanceof List<?> types) {
             for (Object item : types) {
                 if (item instanceof Map<?, ?> raw) {
                     Map<String, Object> t = new LinkedHashMap<>((Map<String, Object>) raw);
-                    if (t.get("typeCode") != null && !String.valueOf(t.get("typeCode")).isBlank()) {
+                    String tc = strOr(t.get("typeCode"), "");
+                    if (!tc.isBlank() && (selectedObjectTypes == null || selectedObjectTypes.contains(tc))) {
+                        t.put("typeCode", tc);
+                        t.putIfAbsent("typeName", tc);
                         t.putIfAbsent("industryDomain", domain);
                         t.putIfAbsent("adapterMode", "HOSTED_LEDGER");
                         ontologyKernelService.upsertObjectType(t, ctx);
+                        publishedTypeCodes.add(tc);
                         publishedTypes++;
                     }
                 }
             }
         }
 
-        // 2. 发布强制规章 ⚖️ RULES + 知识库红头文件切片
+        // 2. 发布显式本体关系 (onto_link_type) - 仅发布已勾选且源/目标本体均存在的关系
+        if (payload.get("linkTypes") instanceof List<?> links) {
+            Set<String> existingTypes = new HashSet<>(publishedTypeCodes);
+            jdbcTemplate.query("SELECT type_code FROM onto_object_type", rs -> {
+                existingTypes.add(rs.getString("type_code"));
+            });
+            for (Object item : links) {
+                if (item instanceof Map<?, ?> raw) {
+                    Map<String, Object> l = new LinkedHashMap<>((Map<String, Object>) raw);
+                    String linkCode = strOr(l.get("linkCode"), "");
+                    String src = strOr(l.get("sourceObjectType"), "");
+                    String tgt = strOr(l.get("targetObjectType"), "");
+                    if (!linkCode.isBlank()
+                            && (selectedLinks == null || selectedLinks.contains(linkCode))
+                            && existingTypes.contains(src)
+                            && existingTypes.contains(tgt)) {
+                        String card = strOr(l.get("cardinality"), "MANY_TO_ONE");
+                        if (!Set.of("ONE_TO_ONE", "MANY_TO_ONE", "ONE_TO_MANY", "MANY_TO_MANY").contains(card)) {
+                            l.put("cardinality", "MANY_TO_ONE");
+                        }
+                        ontologyKernelService.upsertLinkType(l, ctx);
+                        publishedLinks++;
+                    }
+                }
+            }
+        }
+
+        // 3. 发布 Action 动态表单定义 (action_definition)
+        if (payload.get("actions") instanceof List<?> actions) {
+            for (Object item : actions) {
+                if (item instanceof Map<?, ?> raw) {
+                    Map<String, Object> a = new LinkedHashMap<>((Map<String, Object>) raw);
+                    String actionCode = strOr(a.get("actionCode"), "").toUpperCase(Locale.ROOT);
+                    if (!actionCode.isBlank() && (selectedActions == null || selectedActions.contains(actionCode))) {
+                        a.put("actionCode", actionCode);
+                        a.putIfAbsent("actionName", actionCode);
+                        a.putIfAbsent("targetObjectType", publishedTypeCodes.stream().findFirst().orElse("Incident"));
+                        a.putIfAbsent("adapterMode", "HOSTED_LEDGER");
+                        ontologyKernelService.upsertActionDefinition(actionCode, a, ctx);
+                        publishedActions++;
+                    }
+                }
+            }
+        }
+
+        // 4. 发布强制规章 RULES + 知识库红头文件切片
         String publishedRuleCode = null;
-        if (payload.get("rule") instanceof Map<?, ?> rawRule) {
+        if (includeRule && payload.get("rule") instanceof Map<?, ?> rawRule && !rawRule.isEmpty()) {
             Map<String, Object> r = (Map<String, Object>) rawRule;
             String rc = strOr(r.get("ruleCode"), "RULE-" + domain + "-01");
             String spel = strOr(r.get("spelExpression"), defaultSpelForDomain("custom", domain));
@@ -450,7 +600,11 @@ public class ExtractionService {
             if (!check.valid()) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "发布阻断：" + check.message());
             }
-            String kbId = strOr(r.get("kbId"), "WATER".equalsIgnoreCase(domain) ? "KB_WATER_OPS" : "KB_BUS_SAFE");
+            DomainInfo domainInfo = resolveIndustryDomain(domain);
+            String defaultKbId = "WATER".equalsIgnoreCase(domain) ? "KB_WATER_OPS"
+                    : "TRANSIT".equalsIgnoreCase(domain) ? "KB_BUS_SAFE"
+                    : "KB_" + domain;
+            String kbId = strOr(r.get("kbId"), defaultKbId);
             String docRef = strOr(r.get("docRefNo"), "萃取发布文号〔2026〕");
             String origText = strOr(r.get("originalText"), String.valueOf(draft.get("draftTitle")));
             String ruleName = strOr(r.get("ruleName"), rc);
@@ -464,6 +618,7 @@ public class ExtractionService {
                         rule_name = EXCLUDED.rule_name,
                         original_text = EXCLUDED.original_text,
                         spel_expression = EXCLUDED.spel_expression,
+                        bound_action_code = EXCLUDED.bound_action_code,
                         violation_message = EXCLUDED.violation_message,
                         updated_at = NOW()
                     """,
@@ -475,7 +630,18 @@ public class ExtractionService {
             publishedRuleCode = rc;
             publishedRules++;
 
-            // 同步入分类知识库
+            String kbDisplayName = domainInfo.domainName() + "合规规章库";
+            String kbScene = "适用场景：" + ruleName + "、" + domainInfo.domainName() + " 业务应急合规校验";
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO kb_space (
+                        kb_id, kb_name, industry_domain, doc_type, scene_description, security_level, status, created_by
+                    ) VALUES (?, ?, ?, 'RULES', ?, 'INTERNAL', 'ACTIVE', ?)
+                    ON CONFLICT (kb_id) DO NOTHING
+                    """,
+                    kbId, kbDisplayName, domain, kbScene, ctx.getUserCode()
+            );
+
             jdbcTemplate.update(
                     """
                     INSERT INTO kb_document_chunk (
@@ -487,14 +653,14 @@ public class ExtractionService {
                     """,
                     "KB-EXT-" + rc,
                     kbId,
-                    "WATER".equalsIgnoreCase(domain) ? "水务泵站保压与抢修库" : "公交运营安全与调度库",
-                    "适用场景：" + ruleName + "、" + domain + " 业务应急合规校验",
+                    kbDisplayName,
+                    kbScene,
                     ruleName, docRef, origText
             );
         }
 
-        // 3. 发布零代码双方案沙盘策略
-        if (payload.get("simulation") instanceof Map<?, ?> rawSim) {
+        // 5. 发布零代码双方案沙盘策略
+        if (includeSimulation && payload.get("simulation") instanceof Map<?, ?> rawSim && !rawSim.isEmpty()) {
             Map<String, Object> s = (Map<String, Object>) rawSim;
             String simCode = strOr(s.get("simCode"), "SIM_" + domain + "_AUTO");
             Map<String, Object> simBody = new LinkedHashMap<>();
@@ -507,14 +673,15 @@ public class ExtractionService {
             publishedSims++;
         }
 
-        // 4. 若包含上传的 Excel 体检有效行，正式落盘轻托管本体实例
-        if (payload.get("hostedInstances") instanceof List<?> rows) {
+        // 6. 若包含上传的 Excel 体检有效行，正式落盘轻托管本体实例
+        String targetHostType = publishedTypeCodes.stream().findFirst().orElse("Incident");
+        if (includeHostedInstances && payload.get("hostedInstances") instanceof List<?> rows) {
             for (Object item : rows) {
                 if (item instanceof Map<?, ?> rawRow) {
                     Map<String, Object> row = (Map<String, Object>) rawRow;
                     String firstVal = row.values().stream().findFirst().map(String::valueOf).orElse("基层托管台账");
                     Map<String, Object> instReq = new LinkedHashMap<>();
-                    instReq.put("objectTypeCode", "Incident");
+                    instReq.put("objectTypeCode", targetHostType);
                     instReq.put("industryDomain", domain);
                     instReq.put("title", firstVal + "（Excel 轻托管导入）");
                     instReq.put("status", "OPEN");
@@ -531,28 +698,48 @@ public class ExtractionService {
             }
         }
 
-        // 5. 标记草稿为已发布
-        jdbcTemplate.update(
-                """
-                UPDATE extraction_draft
-                SET status = 'PUBLISHED', published_by = ?, published_at = NOW()
-                WHERE draft_code = ?
-                """,
-                ctx.getUserCode(), draftCode
-        );
+        int totalPublished = publishedTypes + publishedLinks + publishedActions + publishedRules + publishedSims + publishedInstances;
+        if (hasExplicitSelection && totalPublished == 0) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "请至少勾选一项需要发布的萃取内容");
+        }
+
+        // 7. 记录本次勾选快照并标记草稿为已发布
+        if (hasExplicitSelection) {
+            payload.put("_publishSelection", selection);
+            jdbcTemplate.update(
+                    """
+                    UPDATE extraction_draft
+                    SET draft_payload = ?::jsonb, status = 'PUBLISHED', published_by = ?, published_at = NOW()
+                    WHERE draft_code = ?
+                    """,
+                    toJson(payload), ctx.getUserCode(), draftCode
+            );
+        } else {
+            jdbcTemplate.update(
+                    """
+                    UPDATE extraction_draft
+                    SET status = 'PUBLISHED', published_by = ?, published_at = NOW()
+                    WHERE draft_code = ?
+                    """,
+                    ctx.getUserCode(), draftCode
+            );
+        }
 
         String traceId = auditLogService.recordAllowed(
                 ctx, "CONFIG_PUBLISH", "EXTRACTION_PUBLISH:" + draftCode,
-                String.format("%s 核对签发萃取草稿 [%s]：发布元本体 %d / 规章 %d / 沙盘 %d / 轻托管实例 %d",
-                        ctx.getDisplayName(), draftCode, publishedTypes, publishedRules, publishedSims, publishedInstances),
+                String.format("%s 核对签发萃取草稿 [%s]：元本体 %d / 关系 %d / Action 表单 %d / 规章 %d / 沙盘 %d / 轻托管实例 %d",
+                        ctx.getDisplayName(), draftCode, publishedTypes, publishedLinks, publishedActions, publishedRules, publishedSims, publishedInstances),
                 publishedRuleCode != null ? List.of(publishedRuleCode) : List.of(),
-                Map.of("draftCode", draftCode, "types", publishedTypes, "rules", publishedRules, "sims", publishedSims, "instances", publishedInstances)
+                Map.of("draftCode", draftCode, "types", publishedTypes, "links", publishedLinks,
+                        "actions", publishedActions, "rules", publishedRules, "sims", publishedSims, "instances", publishedInstances)
         );
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("draftCode", draftCode);
         result.put("status", "PUBLISHED");
         result.put("publishedTypes", publishedTypes);
+        result.put("publishedLinks", publishedLinks);
+        result.put("publishedActions", publishedActions);
         result.put("publishedRules", publishedRules);
         result.put("publishedSims", publishedSims);
         result.put("publishedInstances", publishedInstances);
@@ -560,24 +747,256 @@ public class ExtractionService {
         return result;
     }
 
+    private String buildExtractionSystemPrompt(String industryDomain) {
+        return """
+                你是「白泽」业务协同平台的萃取引擎。请先用简洁清晰的中文分点推理（梳理识别到的实体对象、关键字段、合规红线、动态表单与双方案），然后直接输出一个合法且精炼的 JSON 对象（正文不要输出 JSON 以外的多余文字）。
+                要求：紧扣真实素材；objectTypes 含 1~2 个核心图元本体（typeCode 大驼峰，fieldSchema 含 3~6 个带 type 的字段）；linkTypes 含 1 条本体关系（目标可为本草稿本体或 Incident/Asset）；actions 含 1~2 个 Action 动态表单（actionCode 以 ACTION_ 开头大写，formSchema.fields 含 3~5 个表单项）；rule.spelExpression 必须是合法 Spring SpEL 布尔表达式（仅用 #incident/#form/#row，禁用 T(...)）；simulation.strategyConfig.plans 含 PLAN_A 与 PLAN_B 两个量化对比方案，bindAction 指向 actions[0].actionCode。
+                JSON 键结构：
+                {"draftTitle":"15字内标题","summary":"40字内摘要","objectTypes":[{"typeCode":"EntityCode","typeName":"中文名","industryDomain":"%s","adapterMode":"HOSTED_LEDGER","sceneDescription":"适用场景","aliases":["别名1","别名2"],"fieldSchema":[{"key":"code","label":"编号","type":"string","required":true,"searchable":true,"unit":""}]}],"linkTypes":[{"linkCode":"LINK_X","linkName":"关系名","sourceObjectType":"EntityCode","targetObjectType":"Incident","cardinality":"ONE_TO_MANY","joinRule":{"sourceField":"code","targetField":"assetCode","scope":"SAME_DEPOT"},"semanticDesc":"说明"}],"actions":[{"actionCode":"ACTION_X","actionName":"动作表单名","targetObjectType":"EntityCode","adapterMode":"HOSTED_LEDGER","sceneDescription":"场景","triggerIntents":["触发词1","触发词2"],"formSchema":{"fields":[{"name":"targetCode","label":"对象编号","type":"string","required":true,"defaultValue":""}]},"boundRuleCodes":["RULE-X-01"],"processRuleConfig":{"greenChannelEnabled":false,"parallelSpareLock":true,"abRoleTransfer":true},"sodForbiddenRoles":["GROUP_SUPERVISOR"]}],"rule":{"ruleCode":"RULE-X-01","ruleName":"红线简称","kbId":"KB_BUS_SAFE","docRefNo":"来源文号","originalText":"原文条款","spelExpression":"#incident.severity == 'HIGH'","enforcementLevel":"HARD_BLOCK","boundActionCode":"ACTION_X","violationMessage":"拦截提示"},"simulation":{"simCode":"SIM_X","simName":"双方案沙盘名","industryDomain":"%s","triggerObjectType":"EntityCode","summary":"方案对比结论","strategyConfig":{"simCode":"SIM_X","triggerObject":"EntityCode","plans":[{"planId":"PLAN_A","title":"方案A","metrics":[{"label":"影响","expr":"0","unit":"人"},{"label":"成本","expr":"300","unit":"元"}],"checkRules":["RULE-X-01"],"bindAction":"ACTION_X"},{"planId":"PLAN_B","title":"方案B","metrics":[{"label":"影响","expr":"50","unit":"人"},{"label":"成本","expr":"0","unit":"元"}],"checkRules":[],"bindAction":"ACTION_X"}]}},"experience":{"experienceTitle":"经验标题","experienceContent":"排障步骤","savedMinutes":60}}
+                """.formatted(industryDomain, industryDomain);
+    }
+
+    /**
+     * 规范化大模型输出，保证图元本体、关系、Action 表单、SpEL 规则与双方案沙盘结构完整可渲染、可发布。
+     */
+    @SuppressWarnings("unchecked")
+    private void normalizeDraftPayload(
+            Map<String, Object> payload, String presetId, String domain, String fallbackTitle, String docText) {
+        if (strOr(payload.get("draftTitle"), "").isBlank()) {
+            payload.put("draftTitle", fallbackTitle);
+        }
+
+        // 1. objectTypes
+        List<Map<String, Object>> objectTypes = new ArrayList<>();
+        if (payload.get("objectTypes") instanceof List<?> rawList) {
+            for (Object item : rawList) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> ot = new LinkedHashMap<>((Map<String, Object>) m);
+                    String tc = strOr(ot.get("typeCode"), "");
+                    if (!tc.isBlank()) {
+                        ot.put("typeCode", tc);
+                        ot.putIfAbsent("typeName", tc);
+                        ot.put("industryDomain", strOr(ot.get("industryDomain"), domain));
+                        ot.put("adapterMode", strOr(ot.get("adapterMode"), "HOSTED_LEDGER"));
+                        ot.putIfAbsent("sceneDescription", "围绕「" + ot.get("typeName") + "」的台账查询与业务协同");
+                        if (!(ot.get("aliases") instanceof List<?>)) {
+                            ot.put("aliases", List.of(String.valueOf(ot.get("typeName"))));
+                        }
+                        if (!(ot.get("fieldSchema") instanceof List<?> fs) || fs.isEmpty()) {
+                            ot.put("fieldSchema", List.of(
+                                    Map.of("key", "assetCode", "label", "对象编号", "type", "string", "required", true, "searchable", true),
+                                    Map.of("key", "summary", "label", "业务描述", "type", "string", "required", true, "searchable", true)
+                            ));
+                        }
+                        objectTypes.add(ot);
+                    }
+                }
+            }
+        }
+        if (objectTypes.isEmpty()) {
+            objectTypes.add(new LinkedHashMap<>(Map.of(
+                    "typeCode", "WATER".equalsIgnoreCase(domain) ? "WaterPump" : "BizEntity",
+                    "typeName", "WATER".equalsIgnoreCase(domain) ? "加压泵站机组" : "业务核心实体",
+                    "industryDomain", domain,
+                    "adapterMode", "HOSTED_LEDGER",
+                    "sceneDescription", "由上传素材自动萃取的核心业务图元本体",
+                    "aliases", List.of("台账对象", "业务实体"),
+                    "fieldSchema", List.of(
+                            Map.of("key", "entityCode", "label", "实体编号", "type", "string", "required", true, "searchable", true),
+                            Map.of("key", "status", "label", "状态", "type", "string", "required", true, "searchable", true)
+                    )
+            )));
+        }
+        payload.put("objectTypes", objectTypes);
+        String primaryTypeCode = strOr(objectTypes.get(0).get("typeCode"), "Incident");
+
+        // 2. linkTypes
+        if (!(payload.get("linkTypes") instanceof List<?>)) {
+            payload.put("linkTypes", List.of());
+        }
+
+        // 3. rule 校验
+        Map<String, Object> ruleMap = payload.get("rule") instanceof Map<?, ?> m
+                ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+        String ruleCode = strOr(ruleMap.get("ruleCode"), "RULE-" + domain + "-01");
+        ruleMap.put("ruleCode", ruleCode);
+        ruleMap.putIfAbsent("ruleName", strOr(payload.get("draftTitle"), "业务合规校验红线"));
+        ruleMap.putIfAbsent("kbId", "WATER".equalsIgnoreCase(domain) ? "KB_WATER_OPS" : "KB_BUS_SAFE");
+        ruleMap.putIfAbsent("docRefNo", "萃取规章〔2026〕");
+        ruleMap.putIfAbsent("originalText", docText.isBlank() ? String.valueOf(ruleMap.get("ruleName")) : trimToMax(docText, 400));
+        ruleMap.putIfAbsent("enforcementLevel", "HARD_BLOCK");
+        String expr = strOr(ruleMap.get("spelExpression"), "");
+        if (expr.isBlank() || !spelRuleEngine.validateSyntax(expr).valid()) {
+            ruleMap.put("spelExpression", defaultSpelForDomain(presetId, domain));
+        }
+        payload.put("rule", ruleMap);
+
+        // 4. actions (确保至少有 1 个完整的 Action 动态表单)
+        List<Map<String, Object>> actions = new ArrayList<>();
+        if (payload.get("actions") instanceof List<?> rawActions) {
+            for (Object item : rawActions) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> act = new LinkedHashMap<>((Map<String, Object>) m);
+                    String ac = strOr(act.get("actionCode"), "").toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_\\-]", "_");
+                    if (ac.isBlank()) continue;
+                    act.put("actionCode", ac);
+                    act.putIfAbsent("actionName", ac);
+                    act.put("targetObjectType", strOr(act.get("targetObjectType"), primaryTypeCode));
+                    act.put("adapterMode", strOr(act.get("adapterMode"), "HOSTED_LEDGER"));
+                    act.putIfAbsent("sceneDescription", "面向「" + act.get("actionName") + "」的动态交互表单与合规落盘动作");
+                    if (!(act.get("triggerIntents") instanceof List<?>)) {
+                        act.put("triggerIntents", List.of(String.valueOf(act.get("actionName"))));
+                    }
+                    if (!(act.get("boundRuleCodes") instanceof List<?>)) {
+                        act.put("boundRuleCodes", List.of(ruleCode));
+                    }
+                    if (!(act.get("sodForbiddenRoles") instanceof List<?>)) {
+                        act.put("sodForbiddenRoles", List.of("GROUP_SUPERVISOR"));
+                    }
+                    if (!(act.get("processRuleConfig") instanceof Map<?, ?>)) {
+                        act.put("processRuleConfig", Map.of("parallelSpareLock", true));
+                    }
+                    // 确保 formSchema.fields 存在
+                    Map<String, Object> formSchema = act.get("formSchema") instanceof Map<?, ?> fm
+                            ? new LinkedHashMap<>((Map<String, Object>) fm) : new LinkedHashMap<>();
+                    if (!(formSchema.get("fields") instanceof List<?> fl) || fl.isEmpty()) {
+                        formSchema.put("fields", deriveFieldsFromObjectType(objectTypes.get(0)));
+                    }
+                    act.put("formSchema", formSchema);
+                    actions.add(act);
+                }
+            }
+        }
+        if (actions.isEmpty()) {
+            String autoActionCode = "ACTION_" + domain + "_HANDLE";
+            Map<String, Object> defaultAction = new LinkedHashMap<>();
+            defaultAction.put("actionCode", autoActionCode);
+            defaultAction.put("actionName", objectTypes.get(0).get("typeName") + "处置派单");
+            defaultAction.put("targetObjectType", primaryTypeCode);
+            defaultAction.put("adapterMode", "HOSTED_LEDGER");
+            defaultAction.put("sceneDescription", "基于萃取结果自动生成的业务办理表单");
+            defaultAction.put("triggerIntents", List.of("发起处置", "派单办理", String.valueOf(objectTypes.get(0).get("typeName"))));
+            defaultAction.put("formSchema", Map.of("fields", deriveFieldsFromObjectType(objectTypes.get(0))));
+            defaultAction.put("boundRuleCodes", List.of(ruleCode));
+            defaultAction.put("processRuleConfig", Map.of("parallelSpareLock", true, "abRoleTransfer", true));
+            defaultAction.put("sodForbiddenRoles", List.of("GROUP_SUPERVISOR"));
+            actions.add(defaultAction);
+        }
+        payload.put("actions", actions);
+        String primaryActionCode = strOr(actions.get(0).get("actionCode"), "ACTION_DISPATCH_WORKORDER");
+        if (strOr(ruleMap.get("boundActionCode"), "").isBlank()) {
+            ruleMap.put("boundActionCode", primaryActionCode);
+        }
+
+        // 5. simulation 校验与绑定修正（兼容 plans 直接放在 simulation 下或缺失时的自动补全）
+        Map<String, Object> sim = payload.get("simulation") instanceof Map<?, ?> rawSim
+                ? new LinkedHashMap<>((Map<String, Object>) rawSim) : new LinkedHashMap<>();
+        String simCode = strOr(sim.get("simCode"), "SIM_" + domain + "_PLAN");
+        sim.put("simCode", simCode);
+        sim.putIfAbsent("simName", strOr(payload.get("draftTitle"), "双方案决策沙盘"));
+        sim.put("industryDomain", strOr(sim.get("industryDomain"), domain));
+        sim.putIfAbsent("triggerObjectType", primaryTypeCode);
+
+        Map<String, Object> cfg = sim.get("strategyConfig") instanceof Map<?, ?> cm
+                ? new LinkedHashMap<>((Map<String, Object>) cm) : new LinkedHashMap<>();
+        cfg.putIfAbsent("simCode", simCode);
+        cfg.putIfAbsent("triggerObject", primaryTypeCode);
+
+        List<?> rawPlans = cfg.get("plans") instanceof List<?> lp && !lp.isEmpty()
+                ? lp
+                : (sim.get("plans") instanceof List<?> sp && !sp.isEmpty() ? sp : List.of());
+
+        List<Map<String, Object>> normalizedPlans = new ArrayList<>();
+        for (Object p : rawPlans) {
+            if (p instanceof Map<?, ?> pm) {
+                Map<String, Object> planCopy = new LinkedHashMap<>((Map<String, Object>) pm);
+                if (strOr(planCopy.get("bindAction"), "").isBlank()) {
+                    planCopy.put("bindAction", primaryActionCode);
+                }
+                normalizedPlans.add(planCopy);
+            }
+        }
+        if (normalizedPlans.isEmpty()) {
+            normalizedPlans.add(new LinkedHashMap<>(Map.of(
+                    "planId", "PLAN_A",
+                    "title", "方案 A：合规优先标准处置",
+                    "metrics", List.of(
+                            Map.of("label", "影响范围", "expr", "0", "unit", "项"),
+                            Map.of("label", "预估成本", "expr", "300", "unit", "元"),
+                            Map.of("label", "响应耗时", "expr", "15", "unit", "分钟")
+                    ),
+                    "checkRules", List.of(ruleCode),
+                    "bindAction", primaryActionCode
+            )));
+            normalizedPlans.add(new LinkedHashMap<>(Map.of(
+                    "planId", "PLAN_B",
+                    "title", "方案 B：应急降级保底处置",
+                    "metrics", List.of(
+                            Map.of("label", "影响范围", "expr", "50", "unit", "项"),
+                            Map.of("label", "预估成本", "expr", "0", "unit", "元"),
+                            Map.of("label", "响应耗时", "expr", "45", "unit", "分钟")
+                    ),
+                    "checkRules", List.of(),
+                    "bindAction", primaryActionCode
+            )));
+        }
+        cfg.put("plans", normalizedPlans);
+        sim.put("strategyConfig", cfg);
+        payload.put("simulation", sim);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> deriveFieldsFromObjectType(Map<String, Object> ot) {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        if (ot.get("fieldSchema") instanceof List<?> fs) {
+            for (Object item : fs) {
+                if (item instanceof Map<?, ?> fm) {
+                    String k = strOr(fm.get("key"), strOr(fm.get("name"), ""));
+                    if (k.isBlank()) continue;
+                    Map<String, Object> f = new LinkedHashMap<>();
+                    f.put("name", k);
+                    f.put("label", strOr(fm.get("label"), k));
+                    f.put("type", strOr(fm.get("type"), "string"));
+                    f.put("required", Boolean.TRUE.equals(fm.get("required")));
+                    fields.add(f);
+                }
+            }
+        }
+        if (fields.isEmpty()) {
+            fields.add(Map.of("name", "targetCode", "label", "关联对象编号", "type", "string", "required", true));
+            fields.add(Map.of("name", "selectedPlan", "label", "处置方案", "type", "string", "required", true));
+            fields.add(Map.of("name", "assigneeCode", "label", "处置责任人", "type", "string", "required", true));
+        }
+        return fields;
+    }
+
     private Map<String, Object> loadDraftOrThrow(String draftCode) {
         List<Map<String, Object>> rows = jdbcTemplate.query(
                 """
-                SELECT draft_code, draft_title, industry_domain,
-                       draft_payload::text AS draft_payload,
-                       impact_scan_result::text AS impact_scan_result,
-                       status
-                FROM extraction_draft
-                WHERE draft_code = ?
+                SELECT e.draft_code, e.draft_title, e.industry_domain,
+                       COALESCE(d.domain_name, e.industry_domain) AS industry_domain_name,
+                       e.source_materials::text AS source_materials,
+                       e.draft_payload::text AS draft_payload,
+                       e.impact_scan_result::text AS impact_scan_result,
+                       e.status, e.created_by, e.created_at, e.published_by, e.published_at
+                FROM extraction_draft e
+                LEFT JOIN sys_industry_domain d ON d.domain_code = e.industry_domain
+                WHERE e.draft_code = ?
                 """,
                 (rs, rowNum) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("draftCode", rs.getString("draft_code"));
                     m.put("draftTitle", rs.getString("draft_title"));
                     m.put("industryDomain", rs.getString("industry_domain"));
+                    m.put("industryDomainName", rs.getString("industry_domain_name"));
+                    m.put("sourceMaterials", parseAny(rs.getString("source_materials"), List.of()));
                     m.put("draftPayload", parseAny(rs.getString("draft_payload"), Map.of()));
                     m.put("impactScanResult", parseAny(rs.getString("impact_scan_result"), Map.of()));
                     m.put("status", rs.getString("status"));
+                    m.put("createdBy", rs.getString("created_by"));
+                    m.put("createdAt", rs.getObject("created_at") != null ? rs.getObject("created_at").toString() : null);
+                    m.put("publishedBy", rs.getString("published_by"));
+                    m.put("publishedAt", rs.getObject("published_at") != null ? rs.getObject("published_at").toString() : null);
                     return m;
                 },
                 draftCode
@@ -588,55 +1007,165 @@ public class ExtractionService {
         return rows.get(0);
     }
 
+    /**
+     * 从 sys_industry_domain 表动态读取行业域信息；若未指定，默认取首个启用中的行业域。
+     */
+    private DomainInfo resolveIndustryDomain(Object requested) {
+        String code = strOr(requested, "").toUpperCase(Locale.ROOT);
+        if (!code.isBlank()) {
+            List<DomainInfo> matched = jdbcTemplate.query(
+                    "SELECT domain_code, domain_name, description FROM sys_industry_domain WHERE domain_code = ?",
+                    (rs, rowNum) -> new DomainInfo(
+                            rs.getString("domain_code"),
+                            rs.getString("domain_name"),
+                            rs.getString("description") != null ? rs.getString("description") : ""
+                    ),
+                    code
+            );
+            if (!matched.isEmpty()) {
+                return matched.get(0);
+            }
+            return new DomainInfo(code, code, "");
+        }
+        List<DomainInfo> activeList = jdbcTemplate.query(
+                "SELECT domain_code, domain_name, description FROM sys_industry_domain WHERE status = 'ACTIVE' ORDER BY sort_order ASC, id ASC LIMIT 1",
+                (rs, rowNum) -> new DomainInfo(
+                        rs.getString("domain_code"),
+                        rs.getString("domain_name"),
+                        rs.getString("description") != null ? rs.getString("description") : ""
+                )
+        );
+        if (!activeList.isEmpty()) {
+            return activeList.get(0);
+        }
+        return new DomainInfo("GENERAL", "全集团通用", "");
+    }
+
+    private record DomainInfo(String domainCode, String domainName, String description) {}
+
     private Map<String, Object> buildDeterministicFallbackPayload(String presetId, String domain, String title, String docText) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("draftTitle", title);
         boolean isWater = "WATER".equalsIgnoreCase(domain) || "water".equals(presetId);
 
-        payload.put("objectTypes", List.of(Map.of(
-                "typeCode", isWater ? "WaterPump" : "HostedBusLedger",
+        String typeCode = isWater ? "WaterPump" : "HostedBusLedger";
+        String ruleCode = isWater ? "RULE-WATER-07" : ("excel".equals(presetId) ? "RULE-EXCEL-01" : "RULE-SAFE-12");
+        String actionCode = isWater ? "ACTION_WATER_PUMP_SWITCH" : "ACTION_BUS_STANDBY_DISPATCH";
+
+        payload.put("summary", isWater
+                ? "围绕加压泵站低压应急切泵与抢修派单，生成图元本体、切泵表单、0.28MPa 红线与双方案沙盘。"
+                : "围绕新能源公交备车顶班与基层台账托管，生成图元本体、派工表单、SOC 60% 红线与双方案沙盘。");
+
+        payload.put("objectTypes", List.of(new LinkedHashMap<>(Map.of(
+                "typeCode", typeCode,
                 "typeName", isWater ? "加压泵站机组" : "基层公交轻托管台账",
                 "industryDomain", domain,
                 "adapterMode", "HOSTED_LEDGER",
+                "sceneDescription", isWater
+                        ? "记录加压泵站运行水压、变频器温度、备用机组健康度与应急保压告警状态。"
+                        : "记录公交运营车辆、纯电备车剩余电量 SOC、线路排班与报修工单状态。",
+                "aliases", isWater ? List.of("水泵", "加压站", "备用泵", "掉压告警") : List.of("备车", "顶班车", "公交台账", "车牌报修"),
                 "fieldSchema", isWater
-                        ? List.of(Map.of("key", "pumpId", "label", "机组编号"), Map.of("key", "pressureMpa", "label", "出口压力(MPa)"))
-                        : List.of(Map.of("key", "plateNo", "label", "车牌号"), Map.of("key", "soc", "label", "剩余电量(%)"))
-        )));
+                        ? List.of(
+                                Map.of("key", "pumpId", "label", "机组编号", "type", "string", "required", true, "searchable", true),
+                                Map.of("key", "pressureMpa", "label", "出口压力", "type", "number", "required", true, "searchable", false, "unit", "MPa"),
+                                Map.of("key", "inverterTemp", "label", "变频器温度", "type", "number", "required", false, "searchable", false, "unit", "℃"),
+                                Map.of("key", "runStatus", "label", "运行状态", "type", "enum", "required", true, "searchable", true)
+                        )
+                        : List.of(
+                                Map.of("key", "plateNo", "label", "车牌号", "type", "string", "required", true, "searchable", true),
+                                Map.of("key", "soc", "label", "剩余电量", "type", "number", "required", true, "searchable", true, "unit", "%"),
+                                Map.of("key", "faultSummary", "label", "故障或状态描述", "type", "string", "required", true, "searchable", true),
+                                Map.of("key", "depotName", "label", "所属场站", "type", "string", "required", true, "searchable", true)
+                        )
+        ))));
 
-        String ruleCode = isWater ? "RULE-WATER-07" : ("excel".equals(presetId) ? "RULE-EXCEL-01" : "RULE-SAFE-12");
+        payload.put("linkTypes", List.of(new LinkedHashMap<>(Map.of(
+                "linkCode", isWater ? "LINK_PUMP_INCIDENT" : "LINK_LEDGER_INCIDENT",
+                "linkName", isWater ? "泵站机组关联异常事件" : "托管台账关联故障工单",
+                "sourceObjectType", typeCode,
+                "targetObjectType", "Incident",
+                "cardinality", "ONE_TO_MANY",
+                "joinRule", Map.of("sourceField", isWater ? "pumpId" : "plateNo", "targetField", "assetCode", "scope", "SAME_DEPOT"),
+                "semanticDesc", isWater ? "从加压泵站机组关联历史掉压告警与应急抢修单。" : "从基层台账车辆关联历史故障报修与顶班派单记录。"
+        ))));
+
+        payload.put("actions", List.of(new LinkedHashMap<>(Map.of(
+                "actionCode", actionCode,
+                "actionName", isWater ? "应急切泵与抢修派单" : "新能源备车顶班派单",
+                "targetObjectType", typeCode,
+                "adapterMode", "HOSTED_LEDGER",
+                "sceneDescription", isWater
+                        ? "出口压力跌破红线时快速启用达标备用机组并同步派发变频器检修单。"
+                        : "早高峰车辆停运时校验备用车 SOC≥60% 并派发顶班与维修工单。",
+                "triggerIntents", isWater ? List.of("切备用泵", "泵站保压", "派抢修班") : List.of("调备用车", "顶班派单", "故障报修"),
+                "formSchema", Map.of("fields", isWater
+                        ? List.of(
+                                Map.of("name", "pumpId", "label", "故障主泵编号", "type", "string", "required", true, "defaultValue", "PUMP-N1-02"),
+                                Map.of("name", "pressureMpa", "label", "当前出口水压(MPa)", "type", "number", "required", true, "defaultValue", "0.24"),
+                                Map.of("name", "backupPumpId", "label", "启用备用机组", "type", "string", "required", true, "defaultValue", "PUMP-N1-03"),
+                                Map.of("name", "assigneeCode", "label", "抢修班组负责人", "type", "string", "required", true, "defaultValue", "李师傅")
+                        )
+                        : List.of(
+                                Map.of("name", "plateNo", "label", "故障车牌号", "type", "string", "required", true, "defaultValue", "粤A·88210"),
+                                Map.of("name", "backupVehicleSoc", "label", "顶班车电量 SOC(%)", "type", "number", "required", true, "defaultValue", "86"),
+                                Map.of("name", "backupAssetCode", "label", "顶班备用车", "type", "string", "required", true, "defaultValue", "粤A·88295"),
+                                Map.of("name", "assigneeCode", "label", "机务维修责任人", "type", "string", "required", true, "defaultValue", "李师傅")
+                        )),
+                "boundRuleCodes", List.of(ruleCode),
+                "processRuleConfig", Map.of("greenChannelEnabled", false, "parallelSpareLock", true, "abRoleTransfer", true),
+                "sodForbiddenRoles", List.of("GROUP_SUPERVISOR")
+        ))));
+
         payload.put("rule", new LinkedHashMap<>(Map.of(
                 "ruleCode", ruleCode,
                 "ruleName", isWater ? "泵站出口低压保压切换红线" : "新能源公交安全运营与台账红线",
                 "kbId", isWater ? "KB_WATER_OPS" : "KB_BUS_SAFE",
                 "docRefNo", isWater ? "水务运字〔2026〕07号" : "交集安字〔2026〕12号",
-                "originalText", docText.isBlank() ? "出口压力骤降或电量不达标时触发合规拦截并优先切换达标备用资源。" : docText,
+                "originalText", docText.isBlank() ? "出口压力骤降或电量不达标时触发合规拦截并优先切换达标备用资源。" : trimToMax(docText, 400),
                 "spelExpression", defaultSpelForDomain(presetId, domain),
                 "enforcementLevel", "HARD_BLOCK",
-                "boundActionCode", "ACTION_DISPATCH_WORKORDER",
+                "boundActionCode", actionCode,
                 "violationMessage", "触发规章 [" + ruleCode + "] 合规红线，请优先选用达标备用资源！"
         )));
 
         String simCode = isWater ? "SIM_WATER_PUMP" : "SIM_BUS_BREAKDOWN_V2";
-        payload.put("simulation", Map.of(
+        payload.put("simulation", new LinkedHashMap<>(Map.of(
                 "simCode", simCode,
                 "simName", isWater ? "加压泵站切备泵 vs 降压保供双方案沙盘" : "公交备车顶班 vs 拉大间隔双方案沙盘",
                 "industryDomain", domain,
-                "triggerObjectType", "Incident",
+                "triggerObjectType", typeCode,
                 "summary", isWater
                         ? "方案 A：切换 3# 达标备用泵（停水 0 户，成本 340 元） vs 方案 B：降压保供等待维修（影响高区 1200 户）"
                         : "方案 A：调配同场站 SOC≥60% 备用车顶班 vs 方案 B：拉大后续两班发车间隔",
                 "strategyConfig", Map.of(
                         "simCode", simCode,
-                        "triggerObject", "Incident",
+                        "triggerObject", typeCode,
                         "plans", List.of(
                                 Map.of("planId", "PLAN_A", "title", isWater ? "方案 A：切换 3# 达标备用泵保压" : "方案 A：同场站达标备用车顶班",
-                                        "metrics", List.of(Map.of("label", "影响户/人数", "expr", "0", "unit", isWater ? "户" : "人"), Map.of("label", "额外成本", "expr", isWater ? "340" : "120", "unit", "元")),
-                                        "checkRules", List.of(ruleCode), "bindAction", "ACTION_DISPATCH_WORKORDER"),
+                                        "metrics", List.of(
+                                                Map.of("label", "影响户/人数", "expr", "0", "unit", isWater ? "户" : "人"),
+                                                Map.of("label", "额外成本", "expr", isWater ? "340" : "120", "unit", "元"),
+                                                Map.of("label", "响应耗时", "expr", "15", "unit", "分钟")
+                                        ),
+                                        "checkRules", List.of(ruleCode), "bindAction", actionCode),
                                 Map.of("planId", "PLAN_B", "title", isWater ? "方案 B：降压保供等待维修" : "方案 B：拉大发车间隔消化客流",
-                                        "metrics", List.of(Map.of("label", "影响户/人数", "expr", isWater ? "1200" : "42", "unit", isWater ? "户" : "人"), Map.of("label", "额外成本", "expr", "0", "unit", "元")),
-                                        "checkRules", List.of(), "bindAction", "ACTION_DISPATCH_WORKORDER")
+                                        "metrics", List.of(
+                                                Map.of("label", "影响户/人数", "expr", isWater ? "1200" : "42", "unit", isWater ? "户" : "人"),
+                                                Map.of("label", "额外成本", "expr", "0", "unit", "元"),
+                                                Map.of("label", "响应耗时", "expr", "45", "unit", "分钟")
+                                        ),
+                                        "checkRules", List.of(), "bindAction", actionCode)
                         )
                 )
+        )));
+
+        payload.put("experience", Map.of(
+                "experienceTitle", isWater ? "变频器过温低压应急切泵要点" : "纯电备车顶班电量核验要点",
+                "experienceContent", isWater
+                        ? "出口压力持续低于 0.28MPa 满 3 分钟时先切 3# 备泵稳压，再断电排查主泵变频器风道与散热模块。"
+                        : "早高峰顶班前优先筛选同场站 SOC≥60% 待命车辆，并同步通知机务预锁高压插接件备件。",
+                "savedMinutes", 75
         ));
         return payload;
     }
@@ -686,5 +1215,24 @@ public class ExtractionService {
         if (v == null) return def;
         String s = String.valueOf(v).trim();
         return s.isEmpty() ? def : s;
+    }
+
+    private String trimToMax(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+
+    private Set<String> toUpperOrRawSet(Object val, boolean upper) {
+        Set<String> set = new LinkedHashSet<>();
+        if (val instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item == null) continue;
+                String s = String.valueOf(item).trim();
+                if (!s.isEmpty()) {
+                    set.add(upper ? s.toUpperCase(Locale.ROOT) : s);
+                }
+            }
+        }
+        return set;
     }
 }

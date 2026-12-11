@@ -29,3 +29,5 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 *.log
+data/extraction-uploads/
+**/data/extraction-uploads/
