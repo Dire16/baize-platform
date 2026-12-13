@@ -24,7 +24,6 @@ import java.util.*;
 public class AgentChatController {
 
     private final OpenAiCompatibleLlmClient llmClient;
-    private final LlmProperties llmProperties;
     private final FourDimPermissionGuard permissionGuard;
     private final AuditLogService auditLogService;
 
@@ -51,7 +50,7 @@ public class AgentChatController {
         // 暂不注入 systemPrompt、history、max_tokens、temperature 等任何额外参数，避免触发公司 API 网关风控 400；
         // 先保持最纯净的裸对话直连，后续再讨论业务本体调用接入方式。
         OpenAiCompatibleLlmClient.LlmResponse llmResp = llmClient.chatSimple(
-                llmProperties.getFastModel(), userMessage);
+                ModelRegistry.selection(Objects.toString(body.get("model"),""), Objects.toString(body.get("reasoningEffort"),"")), userMessage);
 
         String reply;
         boolean llmUsed = llmResp.success();

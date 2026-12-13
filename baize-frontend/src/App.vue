@@ -9,9 +9,9 @@
     <template v-else>
       <div class="ambient-canvas"></div>
 
-      <div class="relative z-10 flex flex-col h-screen max-w-[1680px] mx-auto p-3 gap-3">
+      <div class="relative z-10 flex flex-col h-screen max-w-[1680px] mx-auto p-2 md:p-3 gap-2 md:gap-3">
         <!-- Top Global Command Bar -->
-        <header class="glass-bar px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <header class="glass-bar px-2 sm:px-4 py-2.5 flex items-center justify-between gap-1 relative z-30 shrink-0">
           <!-- Brand -->
           <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-[10px] overflow-hidden border border-slate-200 shrink-0">
@@ -19,98 +19,14 @@
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <span class="text-[15.5px] font-semibold tracking-[-0.02em] text-slate-900">白泽</span>
-                <span class="bz-tag bz-tag-accent text-[10.5px]">晓万物之情，定万象之规</span>
+                <span class="text-[15.5px] max-sm:hidden font-semibold tracking-[-0.02em] text-slate-900">白泽</span>
+                <span class="max-lg:hidden text-[11.5px] text-slate-500">晓万物之情，定万象之规</span>
               </div>
-              <p class="text-[11px] text-slate-500 -mt-0.5">国企通用业务协同与合规执行底座</p>
             </div>
           </div>
 
-          <!-- Center Switchers (Preserves Demo Quick Switcher) -->
-          <div class="flex flex-wrap items-center gap-2">
-            <!-- Scenario Segmented Switcher -->
-            <div class="glass-segmented flex items-center text-[12px]" title="一键切换集团业务场景模板包">
-              <button
-                type="button"
-                class="seg-btn px-3 py-1 flex items-center gap-1.5"
-                :class="auth.scenario === 'bus' ? 'active' : 'text-slate-600'"
-                @click="auth.setScenario('bus')"
-              >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 6v6m8-6v6M4 11h16M5 18h14a2 2 0 002-2V7a3 3 0 00-3-3H6a3 3 0 00-3 3v9a2 2 0 002 2zm2 0v2m10-2v2" />
-                </svg>
-                公交运营
-              </button>
-              <button
-                type="button"
-                class="seg-btn px-3 py-1 flex items-center gap-1.5"
-                :class="auth.scenario === 'water' ? 'active' : 'text-slate-600'"
-                @click="auth.setScenario('water')"
-              >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 3.5c-4 5.2-6 8.3-6 11a6 6 0 1012 0c0-2.7-2-5.8-6-11z" />
-                </svg>
-                水务泵站
-              </button>
-            </div>
-
-            <!-- Demo Mode Quick Role Switcher (Preserved per user requirement) -->
-            <div
-              v-if="auth.demoQuickSwitchEnabled && auth.presetRoles.length > 0"
-              class="glass-pill px-2.5 py-1 flex items-center gap-1.5"
-              title="演示模式：一键快速切换预设身份"
-            >
-              <span class="text-[11px] font-medium text-slate-500 pl-0.5">演示切换</span>
-              <select
-                :value="isCurrentUserPreset ? auth.currentUser?.userCode : ''"
-                class="bg-transparent text-[12px] font-semibold text-slate-800 focus:outline-none cursor-pointer pr-1"
-                @change="onRoleSelect"
-              >
-                <option v-if="!isCurrentUserPreset && auth.currentUser" value="" disabled>
-                  {{ auth.currentUser.displayName }} · {{ auth.currentUser.roleName }}（当前登录）
-                </option>
-                <option v-for="r in auth.presetRoles" :key="r.userCode" :value="r.userCode">
-                  {{ r.displayName }} · {{ r.roleName }}
-                </option>
-              </select>
-            </div>
-
-            <!-- Scope Badge Pill -->
-            <div class="glass-pill px-2.5 py-1 text-[11.5px] flex items-center gap-1.5 text-slate-700">
-              <svg class="w-3.5 h-3.5 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <span class="text-slate-500">数据域:</span>
-              <strong class="text-slate-800">{{ auth.scopeDisplayText }}</strong>
-              <span class="text-slate-300">|</span>
-              <span class="text-slate-500">知识库:</span>
-              <strong class="text-blue-700 tabular">{{ auth.authorizedKbCount }}/{{ auth.totalKbCount }}</strong>
-            </div>
-          </div>
-
-          <!-- Right Actions & Current User Account Menu -->
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              class="glass-pill px-2.5 py-1 text-[11.5px] font-medium text-amber-700 hover:bg-amber-50/80 transition flex items-center gap-1.5"
-              @click="router.push('/events')"
-            >
-              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-              交接待办 <span class="tabular font-semibold">{{ auth.handoverCount }}</span>
-            </button>
-
-            <button
-              type="button"
-              class="bz-btn-ghost h-8 px-2.5 text-[11.5px]"
-              title="重置前端演示状态"
-              @click="auth.resetDemo()"
-            >
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.6 15a8 8 0 0013.6 1.5M18.4 9A8 8 0 004.8 7.5" />
-              </svg>
-              重置
-            </button>
-
+          <div class="flex items-center gap-1.5 min-w-0">
+            <WorkspaceBar />
             <!-- Logged-in User Account Dropdown -->
             <div v-if="auth.currentUser" class="relative">
               <button
@@ -121,7 +37,7 @@
                 <span class="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-[11.5px] font-semibold flex items-center justify-center">
                   {{ auth.currentUser.avatarBadge || auth.currentUser.displayName.slice(0, 1) }}
                 </span>
-                <span class="text-[12px] font-semibold text-slate-800 max-w-[96px] truncate">
+                <span class="text-[12px] font-semibold text-slate-800 max-sm:hidden max-w-[96px] truncate">
                   {{ auth.currentUser.displayName }}
                 </span>
                 <svg class="w-3.5 h-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -154,6 +70,10 @@
                     </span>
                   </div>
                 </div>
+                <details class="px-2.5 py-1.5 text-xs text-slate-600">
+                  <summary class="cursor-pointer">我的权限</summary>
+                  <div class="pt-2 leading-6">{{ auth.scopeDisplayText }}<br>已授权知识库 {{ auth.authorizedKbCount }} 个</div>
+                </details>
                 <button
                   type="button"
                   class="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] text-slate-700 hover:bg-slate-100 flex items-center gap-2"
@@ -182,7 +102,7 @@
         <!-- Main Body -->
         <div class="flex-1 flex gap-3 min-h-0">
           <!-- Left Navigation Rail -->
-          <aside class="glass-panel w-[218px] shrink-0 p-3 flex-col justify-between hidden md:flex">
+          <aside class="glass-panel w-[176px] xl:w-[202px] shrink-0 p-3 flex-col justify-between hidden md:flex">
             <div class="space-y-1.5 overflow-y-auto pr-0.5">
               <div class="px-3 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 功能工作区
@@ -200,35 +120,11 @@
                     <path stroke-linecap="round" stroke-linejoin="round" :d="item.iconPath" />
                   </svg>
                   <span class="truncate">{{ item.label }}</span>
+                  <span v-if="item.code==='events' && auth.messageCount" class="ml-auto rounded-full px-1.5 text-[11px] text-white bg-blue-700" title="待办协同消息">{{auth.messageCount}}</span>
                 </button>
               </nav>
             </div>
 
-            <!-- Bottom Role Permission Summary -->
-            <div class="space-y-2.5 pt-2">
-              <div v-if="auth.currentUser" class="rounded-[10px] bg-slate-50 border border-slate-200 p-3 space-y-1.5">
-                <div class="flex items-center justify-between">
-                  <span class="text-[11.5px] font-semibold text-slate-700">当前岗位授权摘要</span>
-                  <span class="bz-tag bz-tag-accent text-[10px]">四维鉴权</span>
-                </div>
-                <div class="text-[11.5px] text-slate-500 space-y-0.5">
-                  <div class="truncate">• 部门：{{ auth.currentUser.depotName }}</div>
-                  <div class="truncate">• 角色：{{ (auth.currentUser.roleNames?.length ? auth.currentUser.roleNames.join('、') : auth.currentUser.roleName) }}</div>
-                  <div>• 数据源：{{ auth.currentUser.allowedDatasources.includes('ALL') ? '全平台' : `${auth.currentUser.allowedDatasources.length} 个` }} · 知识库 {{ auth.authorizedKbCount }}/{{ auth.totalKbCount }}</div>
-                  <div>• Action：{{ auth.currentUser.allowedActions.includes('ALL') ? '全部' : `${auth.currentUser.allowedActions.length} 项` }}</div>
-                </div>
-              </div>
-              <div class="px-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                <span>白泽平台 V1.4</span>
-                <span
-                  class="flex items-center gap-1 font-medium"
-                  :class="auth.backendReady ? 'text-emerald-600' : 'text-rose-600'"
-                >
-                  <span class="w-1.5 h-1.5 rounded-full" :class="auth.backendReady ? 'bg-emerald-500' : 'bg-rose-500'"></span>
-                  {{ auth.backendReady ? '四维网关在线' : '后端未连接' }}
-                </span>
-              </div>
-            </div>
           </aside>
 
           <!-- Mobile Nav Strip -->
@@ -242,11 +138,12 @@
               @click="router.push(item.path)"
             >
               {{ item.shortLabel }}
+              <b v-if="item.code==='events' && auth.messageCount">{{auth.messageCount}}</b>
             </button>
           </div>
 
           <!-- Main Viewport Container -->
-          <main class="flex-1 min-w-0 min-h-0 flex flex-col">
+          <main class="flex-1 min-w-0 min-h-0 flex flex-col max-md:pb-16">
             <RouterView />
           </main>
         </div>
@@ -314,15 +211,37 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { extractErrorMessage } from '@/api/http'
+import http, { extractErrorMessage } from '@/api/http'
+import WorkspaceBar from '@/components/workspace/WorkspaceBar.vue'
 import baizeLogo from '@/assets/baize-logo.png'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+watch([()=>auth.currentUser,()=>route.path],([user,path],previous,onCleanup)=>{
+  if(user!==previous?.[0])auth.messageCount=0
+  if(!user || !auth.hasMenu('events') || path==='/events')return
+  const controller=new AbortController()
+  async function refresh(){
+    if(document.hidden)return
+    try{
+      const {data}=await http.get('/events/messages/count',{signal:controller.signal})
+      if(!controller.signal.aborted)auth.messageCount=data.data
+    }catch{ /* Recheck when the page becomes visible or the next interval fires. */ }
+  }
+  void refresh()
+  const timer=setInterval(refresh,30000)
+  document.addEventListener('visibilitychange',refresh)
+  onCleanup(()=>{
+    controller.abort()
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange',refresh)
+  })
+},{immediate:true})
 
 const accountMenuOpen = ref(false)
 const changePwdOpen = ref(false)
@@ -335,10 +254,6 @@ const pwdForm = reactive({
 })
 
 const isPublicRoute = computed(() => Boolean(route.meta.public))
-
-const isCurrentUserPreset = computed(() =>
-  Boolean(auth.currentUser && auth.presetRoles.some((r) => r.userCode === auth.currentUser?.userCode))
-)
 
 const allMenuItems = [
   {
@@ -403,20 +318,6 @@ const visibleMenuItems = computed(() => {
   if (!auth.currentUser) return []
   return allMenuItems.filter((item) => auth.hasMenu(item.code))
 })
-
-async function onRoleSelect(e: Event) {
-  const userCode = (e.target as HTMLSelectElement).value
-  if (!userCode) return
-  try {
-    await auth.switchRole(userCode)
-    const currentMenu = route.meta.menuCode as string | undefined
-    if (currentMenu && !auth.hasMenu(currentMenu)) {
-      await router.push('/workspace')
-    }
-  } catch (err) {
-    auth.showToast(extractErrorMessage(err, '切换演示身份失败'), 'danger')
-  }
-}
 
 function openChangePwdModal() {
   accountMenuOpen.value = false

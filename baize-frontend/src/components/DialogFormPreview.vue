@@ -346,7 +346,7 @@ export interface ActionPreviewInput {
   adapterMode?: string
   sceneDescription?: string
   triggerIntents?: string[]
-  formSchema?: { fields?: FieldDef[] }
+  formSchema?: { fields?: FieldDef[]; collectionOnly?: boolean; autoFields?: string[] }
   boundRuleCodes?: string[]
   processRuleConfig?: Record<string, unknown>
   sodForbiddenRoles?: string[]

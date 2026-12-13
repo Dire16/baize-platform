@@ -21,6 +21,8 @@ public enum ErrorCode {
     CONFLICT(HttpStatus.CONFLICT, "CONFLICT", "资源编码已存在或存在关联依赖冲突"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "NOT_FOUND", "未找到目标业务对象或配置"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "请求参数不合法"),
+    MODEL_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "MODEL_UNAVAILABLE", "模型服务暂时不可用"),
+    CONNECTOR_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "CONNECTOR_UNAVAILABLE", "外部系统暂不可用"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "系统内部异常");
 
     private final HttpStatus httpStatus;

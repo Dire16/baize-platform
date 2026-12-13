@@ -94,13 +94,13 @@
               <h3 class="text-[15px] font-semibold text-slate-900">消除节点排队空转等待 · 压缩端到端总周期</h3>
             </div>
             <p class="text-[12px] text-slate-500 mt-0.5">
-              基于审计账本耗时 X 光诊断自动生成：审定发布后即刻联动「审计与监管复盘 → 流程耗时 X 光」看板
+              以下为过程优化演示方案，实际耗时变化请在审计复盘中查看。
             </p>
           </div>
           <button
             type="button"
             class="glass-pill px-3.5 py-1.5 text-[12px] font-medium text-blue-700 hover:bg-blue-50"
-            @click="router.push('/audit')"
+            @click="router.push('/audit?tab=time')"
           >
             查看流程耗时 X 光对比 →
           </button>
@@ -151,13 +151,13 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 
-const tab = ref<'iam' | 'opt'>('iam')
+const tab = ref<'iam' | 'opt'>(useRoute().query.tab==='opt'?'opt':'iam')
 const selectedUserCode = ref('EMP_ZHANG')
 
 const selectedUser = computed(

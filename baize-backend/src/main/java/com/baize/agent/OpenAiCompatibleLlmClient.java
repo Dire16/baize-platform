@@ -26,44 +26,52 @@ public class OpenAiCompatibleLlmClient {
 
     private final LlmProperties properties;
     private final ObjectMapper objectMapper;
+    private final ModelRegistry registry;
+    private volatile HttpClient sharedHttpClient;
 
     private HttpClient buildHttpClient() {
-        return HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(Math.min(15, Math.max(5, properties.getTimeoutSeconds()))))
-                .build();
-    }
-
-    public List<String> listModels() {
-        if (!properties.isConfigured()) {
-            return List.of();
-        }
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(properties.normalizedBaseUrl() + "/models"))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
-                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                    .GET()
-                    .build();
-
-            HttpResponse<String> response = buildHttpClient().send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("[Baize LLM] GET /models failed: status={}, body={}", response.statusCode(), response.body());
-                return List.of();
-            }
-            JsonNode root = objectMapper.readTree(response.body());
-            List<String> ids = new ArrayList<>();
-            if (root.has("data") && root.get("data").isArray()) {
-                for (JsonNode item : root.get("data")) {
-                    if (item.has("id")) {
-                        ids.add(item.get("id").asText());
-                    }
+        HttpClient client = sharedHttpClient;
+        if (client == null) {
+            synchronized (this) {
+                client = sharedHttpClient;
+                if (client == null) {
+                    client = HttpClient.newBuilder()
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .connectTimeout(Duration.ofSeconds(Math.min(25, Math.max(10, properties.getTimeoutSeconds()))))
+                            .build();
+                    sharedHttpClient = client;
                 }
             }
-            return ids;
-        } catch (Exception e) {
-            log.warn("[Baize LLM] Failed to list models: {}", e.getMessage());
-            return List.of();
         }
+        return client;
+    }
+
+    private <T> HttpResponse<T> sendWithConnectRetry(
+            HttpRequest request,
+            HttpResponse.BodyHandler<T> bodyHandler
+    ) throws Exception {
+        try {
+            return buildHttpClient().send(request, bodyHandler);
+        } catch (java.net.http.HttpConnectTimeoutException | java.net.ConnectException firstEx) {
+            log.warn("[Baize LLM] Transient connect failure ({}), retrying once...", firstEx.getMessage());
+            return buildHttpClient().send(request, bodyHandler);
+        }
+    }
+
+    public ModelRegistry.Target resolve(String selection) {
+        return registry.resolve(selection);
+    }
+
+    private void applyOptions(Map<String,Object> payload, ModelRegistry.Target target) {
+        payload.put("model",target.modelId());
+        if(!target.effort().isBlank())payload.put("reasoning_effort",target.effort());
+        else payload.remove("reasoning_effort");
+        // Some reasoning endpoints reject arbitrary sampling parameters.
+        if(!target.effort().isBlank() || target.baseUrl().startsWith("https://api.kimi.com/"))payload.remove("temperature");
+    }
+
+    private static String gatewayError(int status,String body){
+        return "HTTP "+status+(body.contains("content_filter")?" content_filter":"");
     }
 
     public LlmResponse chatSimple(String model, String userPrompt) {
@@ -71,21 +79,8 @@ public class OpenAiCompatibleLlmClient {
         return chatMessages(model, messages, null, null);
     }
 
-    public LlmResponse chatFast(String systemPrompt, String userPrompt) {
-        return chat(properties.getFastModel(), systemPrompt, userPrompt, 1024, 0.2);
-    }
-
-    public LlmResponse chatDeep(String systemPrompt, String userPrompt) {
-        return chat(properties.getDeepModel(), systemPrompt, userPrompt, 8192, 0.2);
-    }
-
-    /**
-     * 萃取工作台专用调用：支持在公司网关 deep / fast 模型间切换，启用 json_object 约束与大 max_tokens 防止推理模型截断 JSON。
-     */
     public LlmResponse chatForExtraction(String preferredModel, String systemPrompt, String userPrompt) {
-        String targetModel = "fast".equalsIgnoreCase(preferredModel)
-                ? properties.getFastModel()
-                : (preferredModel != null && !preferredModel.isBlank() ? preferredModel.trim() : properties.getDeepModel());
+
         List<Map<String, String>> messages = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             messages.add(Map.of("role", "system", "content", systemPrompt));
@@ -93,8 +88,7 @@ public class OpenAiCompatibleLlmClient {
         messages.add(Map.of("role", "user", "content", userPrompt));
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("response_format", Map.of("type", "json_object"));
-        extra.put("reasoning_effort", "low");
-        return chatMessages(targetModel, messages, 8192, 0.15, extra);
+        return chatMessages(preferredModel, messages, 16384, 0.15, extra);
     }
 
     /**
@@ -106,12 +100,11 @@ public class OpenAiCompatibleLlmClient {
             String userPrompt,
             Consumer<String> onReasoningDelta,
             Consumer<String> onContentDelta) {
-        if (!properties.isConfigured()) {
-            return LlmResponse.unavailable("LLM 未配置 API Key，已降级为确定性规则引擎模式");
-        }
-        String targetModel = "fast".equalsIgnoreCase(preferredModel)
-                ? properties.getFastModel()
-                : (preferredModel != null && !preferredModel.isBlank() ? preferredModel.trim() : properties.getDeepModel());
+        var target=registry.resolve(preferredModel);
+        if(target.key().isBlank())return LlmResponse.unavailable("模型未配置");
+        registry.checkDestination(target);
+        String targetModel=target.name();
+
         List<Map<String, String>> messages = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             messages.add(Map.of("role", "system", "content", systemPrompt));
@@ -123,31 +116,31 @@ public class OpenAiCompatibleLlmClient {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("model", targetModel);
             payload.put("messages", messages);
-            payload.put("max_tokens", 8192);
+            payload.put("max_tokens", 16384);
             payload.put("temperature", 0.15);
             payload.put("stream", true);
-            payload.put("reasoning_effort", "low");
+            applyOptions(payload,target);
             payload.put("response_format", Map.of("type", "json_object"));
 
             String bodyJson = objectMapper.writeValueAsString(payload);
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(properties.normalizedBaseUrl() + "/chat/completions"))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
+                    .uri(URI.create(target.baseUrl() + "/chat/completions"))
+                    .header("Authorization", "Bearer " + target.key())
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
                     .timeout(Duration.ofSeconds(Math.max(120, properties.getTimeoutSeconds())))
                     .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<Stream<String>> response = buildHttpClient().send(request, HttpResponse.BodyHandlers.ofLines());
+            HttpResponse<Stream<String>> response = sendWithConnectRetry(request, HttpResponse.BodyHandlers.ofLines());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String errBody;
                 try (Stream<String> lines = response.body()) {
                     errBody = lines.limit(20).reduce("", (a, b) -> a + b);
                 }
                 long elapsedMs = System.currentTimeMillis() - start;
-                log.warn("[Baize LLM Stream] error: status={}, body={}", response.statusCode(), errBody);
-                return LlmResponse.error(targetModel, elapsedMs, "HTTP " + response.statusCode() + ": " + errBody);
+                log.warn("[Baize LLM Stream] HTTP {}", response.statusCode());
+                return LlmResponse.error(targetModel, elapsedMs, gatewayError(response.statusCode(),errBody));
             }
 
             StringBuilder reasoningBuf = new StringBuilder();
@@ -202,8 +195,8 @@ public class OpenAiCompatibleLlmClient {
             return new LlmResponse(true, targetModel, contentBuf.toString(), reasoningBuf.toString(), totalTokens, elapsedMs, null);
         } catch (Exception e) {
             long elapsedMs = System.currentTimeMillis() - start;
-            log.warn("[Baize LLM Stream] exception ({}ms): {}", elapsedMs, e.getMessage());
-            return LlmResponse.error(targetModel, elapsedMs, e.getMessage());
+            log.warn("[Baize LLM Stream] exception ({}ms): {}", elapsedMs, e.getClass().getSimpleName());
+            return LlmResponse.error(targetModel,elapsedMs,e instanceof java.net.http.HttpTimeoutException?"timed out":"模型服务连接或响应异常");
         }
     }
 
@@ -226,10 +219,21 @@ public class OpenAiCompatibleLlmClient {
             Integer maxTokens,
             Double temperature,
             Map<String, Object> extraParams) {
-        if (!properties.isConfigured()) {
-            return LlmResponse.unavailable("LLM 未配置 API Key，已降级为确定性规则引擎模式");
-        }
-        String targetModel = (model == null || model.isBlank()) ? properties.getFastModel() : model;
+        return chatMessages(registry.resolve(model), messages, maxTokens, temperature, extraParams, properties.getTimeoutSeconds());
+    }
+
+    public LlmResponse chatForDecision(ModelRegistry.Target target, String prompt) {
+        var messages = List.of(Map.of("role", "user", "content", prompt));
+        return chatMessages(target, messages, null, null, Map.of("response_format", Map.of("type", "json_object")),
+                properties.getDecisionTimeoutSeconds());
+    }
+
+    private LlmResponse chatMessages(ModelRegistry.Target target, List<Map<String, String>> messages,
+                                     Integer maxTokens, Double temperature,
+                                     Map<String, Object> extraParams, int timeoutSeconds) {
+        if(target.key().isBlank())return LlmResponse.unavailable("模型未配置");
+        registry.checkDestination(target);
+        String targetModel=target.name();
         long start = System.currentTimeMillis();
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -244,22 +248,23 @@ public class OpenAiCompatibleLlmClient {
             if (extraParams != null && !extraParams.isEmpty()) {
                 payload.putAll(extraParams);
             }
+            applyOptions(payload,target);
 
             String bodyJson = objectMapper.writeValueAsString(payload);
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(properties.normalizedBaseUrl() + "/chat/completions"))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
+                    .uri(URI.create(target.baseUrl() + "/chat/completions"))
+                    .header("Authorization", "Bearer " + target.key())
                     .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
                     .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<String> response = buildHttpClient().send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithConnectRetry(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             long elapsedMs = System.currentTimeMillis() - start;
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("[Baize LLM] Chat completions error: status={}, body={}", response.statusCode(), response.body());
-                return LlmResponse.error(targetModel, elapsedMs, "HTTP " + response.statusCode() + ": " + response.body());
+                log.warn("[Baize LLM] HTTP {}", response.statusCode());
+                return LlmResponse.error(targetModel, elapsedMs, gatewayError(response.statusCode(),response.body()));
             }
 
             JsonNode root = objectMapper.readTree(response.body());
@@ -271,8 +276,8 @@ public class OpenAiCompatibleLlmClient {
             return new LlmResponse(true, targetModel, content, reasoning, totalTokens, elapsedMs, null);
         } catch (Exception e) {
             long elapsedMs = System.currentTimeMillis() - start;
-            log.warn("[Baize LLM] Chat completions exception ({}ms): {}", elapsedMs, e.getMessage());
-            return LlmResponse.error(targetModel, elapsedMs, e.getMessage());
+            log.warn("[Baize LLM] Chat completions exception ({}ms): {}", elapsedMs, e.getClass().getSimpleName());
+            return LlmResponse.error(targetModel,elapsedMs,e instanceof java.net.http.HttpTimeoutException?"timed out":"模型服务连接或响应异常");
         }
     }
 

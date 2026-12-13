@@ -18,6 +18,7 @@ public class LlmProperties {
     private String fastModel = "fast";
     private String deepModel = "deep";
     private int timeoutSeconds = 120;
+    private int decisionTimeoutSeconds = 120;
     private boolean offlineFallback = true;
 
     public boolean isConfigured() {

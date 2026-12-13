@@ -95,11 +95,11 @@ export const useAuthStore = defineStore('auth', () => {
     PARK: '园区维保'
   })
   const systemRoles = ref<SystemRoleOption[]>([])
-  const scenario = ref<'bus' | 'water'>('bus')
   const lastIntercept = ref<RedCardIntercept | null>(null)
   const backendReady = ref<boolean>(true)
   const loading = ref<boolean>(false)
-  const handoverCount = ref<number>(1)
+  const handoverCount = ref<number>(0)
+  const messageCount = ref(0)
   const totalKbCount = ref<number>(8)
   const authorizedKbCountValue = ref<number | null>(null)
   const toasts = ref<ToastItem[]>([])
@@ -169,11 +169,6 @@ export const useAuthStore = defineStore('auth', () => {
     if (intercept) {
       showToast(`红牌拦截 [${intercept.code}]：${intercept.dimension || '四维权限网关'}已拒绝并留痕`, 'danger')
     }
-  }
-
-  function setScenario(sc: 'bus' | 'water') {
-    scenario.value = sc
-    showToast(`已切换业务场景模板包：${sc === 'bus' ? '公交运营' : '水务泵站'}`, 'info')
   }
 
   function applyProcessImprovement(id: string) {
@@ -363,7 +358,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   function resetDemo() {
     lastIntercept.value = null
-    scenario.value = 'bus'
     processImprovements.value.forEach((p) => (p.status = 'pending'))
     showToast('已重置前端演示状态（后端 PostgreSQL 审计账本保持不可篡改）', 'info')
   }
@@ -378,11 +372,11 @@ export const useAuthStore = defineStore('auth', () => {
     industryDomains,
     domainLabelMap,
     systemRoles,
-    scenario,
     lastIntercept,
     backendReady,
     loading,
     handoverCount,
+    messageCount,
     totalKbCount,
     toasts,
     processImprovements,
@@ -392,7 +386,6 @@ export const useAuthStore = defineStore('auth', () => {
     hasMenu,
     showToast,
     setIntercept,
-    setScenario,
     applyProcessImprovement,
     loadDeptOptions,
     loadDomainOptions,

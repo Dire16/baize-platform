@@ -17,6 +17,14 @@
           <button
             v-if="canManage && activeTab === 'spaces'"
             type="button"
+            class="bz-btn-secondary h-8 px-3 text-[12px]"
+            @click="openUploadModal('AI')"
+          >
+            智能上传
+          </button>
+          <button
+            v-if="canManage && activeTab === 'spaces'"
+            type="button"
             class="bz-btn-primary h-8 px-3.5 text-[12px]"
             @click="openCreateSpace"
           >
@@ -188,7 +196,7 @@
               <!-- Toolbar Actions (<= 3 direct controls per DESIGN.md) -->
               <div class="flex items-center gap-2 shrink-0 relative">
                 <template v-if="canManage">
-                  <button type="button" class="bz-btn-secondary h-8 px-3 text-[12px]" @click="openUploadModal">
+                  <button type="button" class="bz-btn-secondary h-8 px-3 text-[12px]" @click="openUploadModal('AI', selectedKb.kbId)">
                     上传导入
                   </button>
                   <button type="button" class="bz-btn-primary h-8 px-3 text-[12px]" @click="openCreateChunk">
@@ -702,20 +710,37 @@
     </div>
 
     <!-- =================================================================
-         TAB 3: 智能体路由与 KB-ACL 隔离试算
+         TAB 3: 智能体路由与 KB-ACL 隔离试算（大模型语义路由 + 流式思考过程）
          ================================================================= -->
     <div v-else class="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
       <div class="bz-surface p-4 shrink-0 space-y-2.5">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <input
             v-model="routeQuery"
             type="text"
-            placeholder="输入一线自然语言问题，测试知识库自主路由与 KB-ACL 隔离效果..."
+            placeholder="输入一线自然语言问题，由大模型实时推理知识库路由并校验 KB-ACL 权限隔离..."
             class="bz-input h-9 px-3 text-[13px] flex-1 min-w-0"
+            :disabled="routeLoading"
             @keyup.enter="runRouteTest"
           />
-          <button type="button" class="bz-btn-primary h-9 px-4 text-[12.5px]" :disabled="routeLoading" @click="runRouteTest">
-            {{ routeLoading ? '试算中...' : '开始路由试算' }}
+
+          <ModelPicker :disabled="routeLoading"/>
+
+          <button
+            v-if="!routeLoading"
+            type="button"
+            class="bz-btn-primary h-9 px-4 text-[12.5px] shrink-0"
+            @click="runRouteTest"
+          >
+            开始路由试算
+          </button>
+          <button
+            v-else
+            type="button"
+            class="bz-btn-secondary h-9 px-4 text-[12.5px] shrink-0"
+            @click="cancelRouteStream"
+          >
+            取消试算
           </button>
         </div>
 
@@ -726,6 +751,7 @@
             :key="sample"
             type="button"
             class="bz-btn-secondary h-7 px-2.5 text-[11.5px]"
+            :disabled="routeLoading"
             @click="routeQuery = sample; runRouteTest()"
           >
             {{ sample }}
@@ -733,99 +759,164 @@
         </div>
       </div>
 
-      <div v-if="!routeResult" class="flex-1 bz-surface flex items-center justify-center text-[13px] text-slate-400">
-        输入问句或点击快捷样例，实时验证当前身份（{{ auth.currentUser?.displayName }} · {{ auth.currentUser?.roleName }}）的知识库路由与权限拦截
+      <!-- Live LLM Route Streaming Thinking Process -->
+      <div v-if="routeLoading" class="flex-1 min-h-0 bz-surface p-4 overflow-y-auto space-y-3">
+        <ThinkingProcessPanel
+          :running="true"
+          :stage="routeStreamStage"
+          :stage-label="routeStreamStageLabel"
+          :stages="routeStages"
+          :reasoning="routeStreamReasoning"
+          :model="models.label"
+          :elapsed-sec="routeElapsedSec"
+          :cancellable="true"
+          @cancel="cancelRouteStream"
+        />
       </div>
 
-      <div v-else class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
-        <!-- Left: Authorized Routed KBs & Rules -->
-        <div class="lg:col-span-8 bz-surface flex flex-col min-h-0 overflow-hidden">
-          <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
-            <span class="text-[13.5px] font-semibold text-slate-900">已授权命中结果</span>
-            <span class="text-[11.5px] text-slate-500 tabular">
-              命中 {{ routeResult.routedKbs.length }} 库 · {{ routeResult.matchedRules.length }} 条规章 · {{ routeResult.elapsedMs }} ms
-            </span>
+      <div v-else-if="!routeResult" class="flex-1 bz-surface flex items-center justify-center text-[13px] text-slate-400">
+        输入问句或点击快捷样例，由大模型实时验证当前身份（{{ auth.currentUser?.displayName }} · {{ auth.currentUser?.roleName }}）的知识库路由与权限拦截
+      </div>
+
+      <div v-else class="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+        <!-- Completed Collapsible Thinking Process + AI Intent/Answer Strip -->
+        <div class="shrink-0 space-y-2">
+          <ThinkingProcessPanel
+            v-if="routeResult.reasoningContent || routeResult.llmUsed"
+            :running="false"
+            :reasoning="routeResult.reasoningContent || ''"
+            :model="routeResult.model || models.label"
+            :elapsed-ms="routeResult.elapsedMs"
+            :cancellable="false"
+          />
+
+          <div
+            v-if="!routeResult.llmUsed && routeResult.llmError"
+            class="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800 flex items-start gap-2"
+          >
+            <span class="font-semibold shrink-0">降级提示：</span>
+            <span class="min-w-0 break-words">{{ routeResult.llmError }}</span>
           </div>
 
-          <div class="flex-1 overflow-y-auto p-4 space-y-3">
-            <div v-if="routeResult.routedKbs.length === 0" class="py-8 text-center text-[12.5px] text-slate-400">
-              当前授权范围内未命中相关知识库切片
-            </div>
-
-            <div v-for="kb in routeResult.routedKbs" :key="kb.kbId" class="bz-card p-3.5 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="text-[13.5px] font-semibold text-slate-900 truncate">{{ kb.kbName }}</span>
-                  <span class="bz-tag font-mono">{{ kb.kbId }}</span>
-                </div>
-                <span class="bz-tag bz-tag-status-ok tabular">相关度 {{ kb.score }}</span>
+          <div
+            v-if="routeResult.intentSummary || routeResult.suggestedAnswer"
+            class="bz-surface px-4 py-3 space-y-1.5"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
+                  AI 路由研判
+                </span>
+                <span v-if="routeResult.intentSummary" class="text-[12.5px] font-medium text-slate-900 truncate">
+                  {{ routeResult.intentSummary }}
+                </span>
               </div>
-
-              <div v-if="kb.matchedChunks?.length" class="space-y-2">
-                <div
-                  v-for="ch in kb.matchedChunks"
-                  :key="ch.chunkCode"
-                  class="rounded-lg bg-[#F8FAFC] border border-slate-200/80 p-2.5 space-y-1"
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[12.5px] font-semibold text-slate-800">{{ ch.docTitle }}</span>
-                    <span v-if="ch.docRefNo" class="text-[11px] font-mono text-slate-500 shrink-0">{{ ch.docRefNo }}</span>
-                  </div>
-                  <p class="text-[12px] text-slate-600 line-clamp-3">{{ ch.content }}</p>
-                </div>
+              <div v-if="routeResult.extractedTerms?.length" class="flex items-center gap-1 shrink-0">
+                <span v-for="t in routeResult.extractedTerms.slice(0, 4)" :key="t" class="bz-tag text-[10.5px]">
+                  {{ t }}
+                </span>
               </div>
             </div>
-
-            <div v-if="routeResult.matchedRules.length > 0" class="pt-2 border-t border-slate-200 space-y-2">
-              <div class="text-[12.5px] font-semibold text-slate-800">自动挂载的强制规章 Rules</div>
-              <div
-                v-for="r in routeResult.matchedRules"
-                :key="r.ruleCode"
-                class="rounded-lg bg-[#FFF7ED] border border-[#FED7AA] p-3 flex items-start justify-between gap-3 cursor-pointer"
-                @click="jumpToRuleByCode(r.ruleCode)"
-              >
-                <div class="min-w-0 space-y-1">
-                  <div class="flex items-center gap-2">
-                    <span class="rule-inline-tag font-mono">{{ r.ruleCode }}</span>
-                    <span class="text-[13px] font-semibold text-slate-900">{{ r.ruleName }}</span>
-                  </div>
-                  <div class="text-[12px] text-slate-700">{{ r.originalText }}</div>
-                </div>
-                <span class="text-[11.5px] text-blue-700 whitespace-nowrap shrink-0">试算 →</span>
-              </div>
-            </div>
+            <p v-if="routeResult.suggestedAnswer" class="text-[12.5px] text-slate-700 leading-relaxed">
+              {{ routeResult.suggestedAnswer }}
+            </p>
           </div>
         </div>
 
-        <!-- Right: KB-ACL Blocked KBs -->
-        <div class="lg:col-span-4 bz-surface flex flex-col min-h-0 overflow-hidden">
-          <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
-            <span class="text-[13.5px] font-semibold text-slate-900">KB-ACL 拦截隔离</span>
-            <span class="bz-tag bz-tag-status-danger tabular">{{ routeResult.blockedKbs.length }}</span>
-          </div>
-
-          <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
-            <div v-if="routeResult.blockedKbs.length === 0" class="py-10 text-center text-[12px] text-slate-400">
-              本次问句未触及未授权机密知识库
+        <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+          <!-- Left: Authorized Routed KBs & Rules -->
+          <div class="lg:col-span-8 bz-surface flex flex-col min-h-0 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <span class="text-[13.5px] font-semibold text-slate-900">已授权命中结果</span>
+              <span class="text-[11.5px] text-slate-500 tabular">
+                命中 {{ routeResult.routedKbs.length }} 库 · {{ routeResult.matchedRules.length }} 条规章 · {{ routeResult.elapsedMs }} ms
+              </span>
             </div>
 
-            <div
-              v-for="bk in routeResult.blockedKbs"
-              :key="bk.kbId"
-              class="rounded-lg bg-red-50/70 border border-red-200 p-3.5 space-y-2"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[13px] font-semibold text-red-900">{{ bk.kbName }}</span>
-                <span class="bz-tag bz-tag-status-danger">{{ bk.securityLevel }}</span>
+            <div class="flex-1 overflow-y-auto p-4 space-y-3">
+              <div v-if="routeResult.routedKbs.length === 0" class="py-8 text-center text-[12.5px] text-slate-400">
+                当前授权范围内未命中相关知识库切片
               </div>
-              <div class="text-[11.5px] text-red-800 leading-relaxed">{{ bk.blockReason }}</div>
-              <button
-                type="button"
-                class="bz-btn-danger h-7 px-2.5 text-[11.5px] w-full"
-                @click="testSearchKb(bk.kbId)"
+
+              <div v-for="kb in routeResult.routedKbs" :key="kb.kbId" class="bz-card p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-[13.5px] font-semibold text-slate-900 truncate">{{ kb.kbName }}</span>
+                    <span class="bz-tag font-mono">{{ kb.kbId }}</span>
+                  </div>
+                  <span class="bz-tag bz-tag-status-ok tabular">相关度 {{ kb.score }}</span>
+                </div>
+
+                <div v-if="kb.routeReason" class="text-[12px] text-slate-600 bg-blue-50/50 border border-blue-100 rounded-md px-2.5 py-1.5">
+                  <span class="font-medium text-blue-800">路由依据：</span>{{ kb.routeReason }}
+                </div>
+
+                <div v-if="kb.matchedChunks?.length" class="space-y-2">
+                  <div
+                    v-for="ch in kb.matchedChunks"
+                    :key="ch.chunkCode"
+                    class="rounded-lg bg-[#F8FAFC] border border-slate-200/80 p-2.5 space-y-1"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[12.5px] font-semibold text-slate-800">{{ ch.docTitle }}</span>
+                      <span v-if="ch.docRefNo" class="text-[11px] font-mono text-slate-500 shrink-0">{{ ch.docRefNo }}</span>
+                    </div>
+                    <p class="text-[12px] text-slate-600 line-clamp-3">{{ ch.content }}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="routeResult.matchedRules.length > 0" class="pt-2 border-t border-slate-200 space-y-2">
+                <div class="text-[12.5px] font-semibold text-slate-800">自动挂载的强制规章 Rules</div>
+                <div
+                  v-for="r in routeResult.matchedRules"
+                  :key="r.ruleCode"
+                  class="rounded-lg bg-[#FFF7ED] border border-[#FED7AA] p-3 flex items-start justify-between gap-3 cursor-pointer"
+                  @click="jumpToRuleByCode(r.ruleCode)"
+                >
+                  <div class="min-w-0 space-y-1">
+                    <div class="flex items-center gap-2">
+                      <span class="rule-inline-tag font-mono">{{ r.ruleCode }}</span>
+                      <span class="text-[13px] font-semibold text-slate-900">{{ r.ruleName }}</span>
+                    </div>
+                    <div class="text-[12px] text-slate-700">{{ r.originalText }}</div>
+                  </div>
+                  <span class="text-[11.5px] text-blue-700 whitespace-nowrap shrink-0">试算 →</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: KB-ACL Blocked KBs -->
+          <div class="lg:col-span-4 bz-surface flex flex-col min-h-0 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <span class="text-[13.5px] font-semibold text-slate-900">KB-ACL 拦截隔离</span>
+              <span class="bz-tag bz-tag-status-danger tabular">{{ routeResult.blockedKbs.length }}</span>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
+              <div v-if="routeResult.blockedKbs.length === 0" class="py-10 text-center text-[12px] text-slate-400">
+                本次问句未触及未授权机密知识库
+              </div>
+
+              <div
+                v-for="bk in routeResult.blockedKbs"
+                :key="bk.kbId"
+                class="rounded-lg bg-red-50/70 border border-red-200 p-3.5 space-y-2"
               >
-                触发后端 403 红牌验真
-              </button>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[13px] font-semibold text-red-900">{{ bk.kbName }}</span>
+                  <span class="bz-tag bz-tag-status-danger">{{ bk.securityLevel }}</span>
+                </div>
+                <div class="text-[11.5px] text-red-800 leading-relaxed">{{ bk.blockReason }}</div>
+                <button
+                  type="button"
+                  class="bz-btn-danger h-7 px-2.5 text-[11.5px] w-full"
+                  @click="testSearchKb(bk.kbId)"
+                >
+                  触发后端 403 红牌验真
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1040,49 +1131,307 @@
     </div>
 
     <!-- =================================================================
-         MODAL 4: 制度文件上传解析入库 (PDF / DOCX / TXT / MD)
+         MODAL 4: 制度文件上传导入（可选 AI 自动分类 + 思考过程 + 用户确认保存 / 手动指定库）
          ================================================================= -->
     <div v-if="uploadModal.open" class="fixed inset-0 modal-scrim z-50 flex items-center justify-center p-4">
-      <div class="glass-modal w-full max-w-lg flex flex-col overflow-hidden animate-in">
-        <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h3 class="text-[15px] font-semibold text-slate-900">上传制度文件导入</h3>
-          <button type="button" class="bz-btn-ghost w-8 h-8" @click="uploadModal.open = false">✕</button>
+      <div class="glass-modal w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-in">
+        <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <h3 class="text-[15px] font-semibold text-slate-900 truncate">上传制度文件导入</h3>
+            <span v-if="uploadModal.mode === 'AI'" class="bz-tag text-[11px]">大模型自动分类</span>
+          </div>
+          <button type="button" class="bz-btn-ghost w-8 h-8 shrink-0" @click="closeUploadModal">✕</button>
         </div>
-        <div class="p-5 space-y-3.5 text-[12.5px]">
+
+        <div class="p-5 overflow-y-auto space-y-4 text-[12.5px]">
+          <!-- Classification Mode Switch + Model Switcher -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="bz-segmented text-[12px]">
+              <button
+                type="button"
+                class="bz-seg-btn px-3 py-1"
+                :class="{ active: uploadModal.mode === 'AI' }"
+                :disabled="uploadModal.classifying"
+                @click="uploadModal.mode = 'AI'"
+              >
+                AI 自动分类（需确认保存）
+              </button>
+              <button
+                type="button"
+                class="bz-seg-btn px-3 py-1"
+                :class="{ active: uploadModal.mode === 'MANUAL' }"
+                :disabled="uploadModal.classifying"
+                @click="uploadModal.mode = 'MANUAL'"
+              >
+                手动指定知识库
+              </button>
+            </div>
+
+            <ModelPicker v-if="uploadModal.mode === 'AI'" :disabled="uploadModal.classifying"/>
+          </div>
+
+          <!-- File Picker -->
           <div class="rounded-lg border border-dashed border-slate-300 bg-[#F8FAFC] p-4 text-center space-y-2">
             <input
               type="file"
               accept=".pdf,.docx,.txt,.md,.markdown,.xlsx,.xls,.csv"
+              :disabled="uploadModal.classifying"
               class="block w-full text-[12px] text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:bg-white file:text-slate-700 file:font-medium hover:file:bg-slate-50"
               @change="onUploadFileChange"
             />
             <div class="text-[11px] text-slate-500">支持 PDF、Word (.docx)、Markdown、TXT 与 Excel 表格</div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+          <!-- MANUAL MODE FORM -->
+          <template v-if="uploadModal.mode === 'MANUAL'">
             <label class="space-y-1 block">
-              <span class="text-[12px] font-medium text-slate-700">红头文件文号</span>
-              <input v-model="uploadModal.docRefNo" type="text" placeholder="选填，如 交集发〔2026〕19号" class="bz-input w-full h-9 px-3 text-[12px]" />
+              <span class="text-[12px] font-medium text-slate-700">导入目标知识库 *</span>
+              <select v-model="uploadModal.manualKbId" class="bz-input w-full h-9 px-2.5 text-[12px]">
+                <option v-for="kb in spaces" :key="kb.kbId" :value="kb.kbId">
+                  {{ kb.kbName }} ({{ kb.kbId }})
+                </option>
+              </select>
             </label>
-            <label class="space-y-1 block">
-              <span class="text-[12px] font-medium text-slate-700">生效日期</span>
-              <input v-model="uploadModal.effectiveDate" type="date" class="bz-input w-full h-9 px-3 text-[12px]" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="space-y-1 block">
+                <span class="text-[12px] font-medium text-slate-700">红头文件文号</span>
+                <input v-model="uploadModal.docRefNo" type="text" placeholder="选填，如 交集发〔2026〕19号" class="bz-input w-full h-9 px-3 text-[12px]" />
+              </label>
+              <label class="space-y-1 block">
+                <span class="text-[12px] font-medium text-slate-700">生效日期</span>
+                <input v-model="uploadModal.effectiveDate" type="date" class="bz-input w-full h-9 px-3 text-[12px]" />
+              </label>
+            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer text-[12px] text-slate-700">
+              <input v-model="uploadModal.autoSplit" type="checkbox" class="rounded border-slate-300" />
+              按条款标题自动切分为多个文档切片
             </label>
-          </div>
-          <label class="inline-flex items-center gap-2 cursor-pointer text-[12px] text-slate-700">
-            <input v-model="uploadModal.autoSplit" type="checkbox" class="rounded border-slate-300" />
-            按条款标题自动切分为多个文档切片
-          </label>
+          </template>
+
+          <!-- AI AUTO-CLASSIFY MODE -->
+          <template v-else>
+            <!-- Live Thinking Process while classifying -->
+            <ThinkingProcessPanel
+              v-if="uploadModal.classifying"
+              :running="true"
+              :stage="uploadModal.streamStage"
+              :stage-label="uploadModal.streamStageLabel"
+              :stages="uploadClassifyStages"
+              :reasoning="uploadModal.streamReasoning"
+              :model="models.label"
+              :elapsed-sec="uploadModal.elapsedSec"
+              :cancellable="true"
+              @cancel="cancelUploadClassifyStream"
+            />
+
+            <!-- Classification Result Review & User Confirmation Form -->
+            <div v-else-if="uploadModal.classifyResult" class="space-y-3.5">
+              <!-- Completed Collapsible Thinking Process -->
+              <ThinkingProcessPanel
+                v-if="uploadModal.classifyResult.reasoningContent || uploadModal.classifyResult.llmUsed"
+                :running="false"
+                :reasoning="uploadModal.classifyResult.reasoningContent || ''"
+                :model="uploadModal.classifyResult.model || models.label"
+                :elapsed-ms="uploadModal.classifyResult.elapsedMs"
+                :cancellable="false"
+              />
+
+              <div
+                v-if="!uploadModal.classifyResult.llmUsed && uploadModal.classifyResult.llmError"
+                class="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800"
+              >
+                <span class="font-semibold">降级提示：</span>{{ uploadModal.classifyResult.llmError }}
+              </div>
+
+              <!-- AI Classification Summary Card -->
+              <div class="rounded-lg border border-blue-200 bg-[#EFF6FF]/60 p-3.5 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-semibold text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded">
+                      {{ uploadModal.classifyResult.matchMode === 'CREATE_NEW' ? '建议新建知识库' : '推荐归入已有库' }}
+                    </span>
+                    <span class="text-[13px] font-semibold text-slate-900">
+                      {{ uploadModal.classifyResult.targetKbName }}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-1.5 text-[11px]">
+                    <span class="bz-tag bz-tag-status-ok tabular">置信度 {{ uploadModal.classifyResult.confidence }}%</span>
+                    <span class="bz-tag tabular">{{ uploadModal.classifyResult.charCount }} 字 · 预计 {{ uploadModal.classifyResult.estimatedChunkCount }} 切片</span>
+                  </div>
+                </div>
+                <p class="text-[12px] text-slate-700 leading-relaxed">{{ uploadModal.classifyResult.reason }}</p>
+                <p v-if="uploadModal.classifyResult.summary" class="text-[11.5px] text-slate-500">
+                  文档摘要：{{ uploadModal.classifyResult.summary }}
+                </p>
+              </div>
+
+              <!-- User Confirmation / Override Destination -->
+              <div class="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[12px] font-semibold text-slate-800">请核对并确认最终归类目标</span>
+                  <div class="bz-segmented text-[11.5px]">
+                    <button
+                      type="button"
+                      class="bz-seg-btn px-2.5 py-0.5"
+                      :class="{ active: !uploadModal.confirmCreateNew }"
+                      @click="uploadModal.confirmCreateNew = false"
+                    >
+                      归入已有知识库
+                    </button>
+                    <button
+                      type="button"
+                      class="bz-seg-btn px-2.5 py-0.5"
+                      :class="{ active: uploadModal.confirmCreateNew }"
+                      @click="uploadModal.confirmCreateNew = true"
+                    >
+                      新建知识库并导入
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Option A: Existing KB -->
+                <div v-if="!uploadModal.confirmCreateNew" class="space-y-2">
+                  <select v-model="uploadModal.confirmKbId" class="bz-input w-full h-9 px-2.5 text-[12px]">
+                    <option v-for="kb in spaces" :key="kb.kbId" :value="kb.kbId">
+                      {{ kb.kbName }} ({{ kb.kbId }}) · {{ domainLabel(kb.industryDomain) }}
+                    </option>
+                  </select>
+                  <div v-if="uploadModal.classifyResult.alternativeKbIds?.length" class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <span>次优候选：</span>
+                    <button
+                      v-for="altId in uploadModal.classifyResult.alternativeKbIds"
+                      :key="altId"
+                      type="button"
+                      class="bz-btn-secondary h-6 px-2 text-[11px]"
+                      @click="uploadModal.confirmKbId = altId"
+                    >
+                      {{ spaces.find((s) => s.kbId === altId)?.kbName || altId }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Option B: Create New Recommended KB -->
+                <div v-else class="space-y-2.5 pt-1">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label class="space-y-1 block">
+                      <span class="text-[11.5px] font-medium text-slate-600">新知识库编码 *</span>
+                      <input v-model="uploadModal.newKb.kbId" type="text" class="bz-input w-full h-8 px-2.5 font-mono text-[12px]" />
+                    </label>
+                    <label class="space-y-1 block">
+                      <span class="text-[11.5px] font-medium text-slate-600">新知识库名称 *</span>
+                      <input v-model="uploadModal.newKb.kbName" type="text" class="bz-input w-full h-8 px-2.5 text-[12px]" />
+                    </label>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label class="space-y-1 block">
+                      <span class="text-[11.5px] font-medium text-slate-600">行业域</span>
+                      <select v-model="uploadModal.newKb.industryDomain" class="bz-input w-full h-8 px-2 text-[12px]">
+                        <option v-for="d in auth.industryDomains" :key="d.domainCode" :value="d.domainCode">
+                          {{ d.domainName }}
+                        </option>
+                      </select>
+                    </label>
+                    <label class="space-y-1 block">
+                      <span class="text-[11.5px] font-medium text-slate-600">类型</span>
+                      <select v-model="uploadModal.newKb.docType" class="bz-input w-full h-8 px-2 text-[12px]">
+                        <option value="RULES">强制规章 (RULES)</option>
+                        <option value="SOP">参考手册 (SOP)</option>
+                      </select>
+                    </label>
+                    <label class="space-y-1 block">
+                      <span class="text-[11.5px] font-medium text-slate-600">密级</span>
+                      <select v-model="uploadModal.newKb.securityLevel" class="bz-input w-full h-8 px-2 text-[12px]">
+                        <option value="PUBLIC">公开</option>
+                        <option value="INTERNAL">内部</option>
+                        <option value="CONFIDENTIAL">机密</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label class="space-y-1 block">
+                    <span class="text-[11.5px] font-medium text-slate-600">路由适用场景说明</span>
+                    <input v-model="uploadModal.newKb.sceneDescription" type="text" class="bz-input w-full h-8 px-2.5 text-[12px]" />
+                  </label>
+                </div>
+
+                <!-- Editable Document Metadata -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+                  <label class="space-y-1 block">
+                    <span class="text-[11.5px] font-medium text-slate-600">红头文件文号</span>
+                    <input v-model="uploadModal.docRefNo" type="text" placeholder="选填" class="bz-input w-full h-8 px-2.5 text-[12px]" />
+                  </label>
+                  <label class="space-y-1 block">
+                    <span class="text-[11.5px] font-medium text-slate-600">生效日期</span>
+                    <input v-model="uploadModal.effectiveDate" type="date" class="bz-input w-full h-8 px-2.5 text-[12px]" />
+                  </label>
+                  <label class="space-y-1 block">
+                    <span class="text-[11.5px] font-medium text-slate-600">AI 建议标签（逗号分隔）</span>
+                    <input v-model="uploadModal.tagsText" type="text" class="bz-input w-full h-8 px-2.5 text-[12px]" />
+                  </label>
+                </div>
+
+                <label class="inline-flex items-center gap-2 cursor-pointer text-[12px] text-slate-700">
+                  <input v-model="uploadModal.autoSplit" type="checkbox" class="rounded border-slate-300" />
+                  按条款标题自动切分为多个文档切片
+                </label>
+              </div>
+            </div>
+
+            <div v-else class="rounded-lg bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-[12px] text-slate-600">
+              选择文件后点击「AI 解析并分类」，大模型将阅读文档正文、展示思考过程并推荐最匹配的知识库，由您核对无误后再确认保存入库。
+            </div>
+          </template>
         </div>
-        <div class="px-5 py-3 border-t border-slate-200 flex items-center justify-end gap-2 bg-[#FAFBFD]">
-          <button type="button" class="bz-btn-secondary h-9 px-4 text-[12.5px]" @click="uploadModal.open = false">取消</button>
-          <button
-            type="button"
-            class="bz-btn-primary h-9 px-4 text-[12.5px]"
-            :disabled="saving || !uploadModal.file"
-            @click="submitUploadFile"
-          >
-            {{ saving ? '解析入库中...' : '解析并导入' }}
-          </button>
+
+        <div class="px-5 py-3 border-t border-slate-200 flex items-center justify-between gap-2 bg-[#FAFBFD] shrink-0">
+          <div class="text-[11.5px] text-slate-400">
+            <span v-if="uploadModal.mode === 'AI' && uploadModal.classifyResult">
+              尚未入库，点击右侧按钮确认后正式保存
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="bz-btn-secondary h-9 px-4 text-[12.5px]" @click="closeUploadModal">取消</button>
+
+            <template v-if="uploadModal.mode === 'MANUAL'">
+              <button
+                type="button"
+                class="bz-btn-primary h-9 px-4 text-[12.5px]"
+                :disabled="saving || !uploadModal.file || !uploadModal.manualKbId"
+                @click="submitManualUploadFile"
+              >
+                {{ saving ? '解析入库中...' : '解析并直接导入' }}
+              </button>
+            </template>
+
+            <template v-else-if="!uploadModal.classifyResult">
+              <button
+                type="button"
+                class="bz-btn-primary h-9 px-4 text-[12.5px]"
+                :disabled="uploadModal.classifying || !uploadModal.file"
+                @click="runAiUploadClassify"
+              >
+                {{ uploadModal.classifying ? 'AI 分类推理中...' : 'AI 解析并分类' }}
+              </button>
+            </template>
+
+            <template v-else>
+              <button
+                type="button"
+                class="bz-btn-secondary h-9 px-3.5 text-[12.5px]"
+                :disabled="saving || uploadModal.classifying || !uploadModal.file"
+                @click="runAiUploadClassify"
+              >
+                重新分类
+              </button>
+              <button
+                type="button"
+                class="bz-btn-primary h-9 px-4 text-[12.5px]"
+                :disabled="saving"
+                @click="confirmAiClassifiedUpload"
+              >
+                {{ saving ? '保存入库中...' : '确认分类并保存入库' }}
+              </button>
+            </template>
+          </div>
         </div>
       </div>
     </div>
@@ -1148,8 +1497,9 @@
           </label>
 
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap gap-2 items-center justify-between">
               <span class="text-[12px] font-medium text-slate-700">红头文件条款原文 *</span>
+              <ModelPicker :disabled="compilingSpel"/>
               <button
                 type="button"
                 class="bz-btn-secondary h-7 px-2.5 text-[11.5px] text-blue-700 border-blue-200 hover:bg-blue-50"
@@ -1212,9 +1562,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import ModelPicker from '@/components/ModelPicker.vue'
+import {useModels} from '@/stores/models'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import http, { extractIntercept, type ApiResponse } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import ThinkingProcessPanel, { type ThinkingStage } from '@/components/ThinkingProcessPanel.vue'
+import { consumePostSseStream, modelDisplayName } from '@/utils/reasoning'
 
 interface KbSpace {
   id: number
@@ -1282,11 +1636,19 @@ interface ActionOption {
 
 interface RouteResult {
   query: string
+  intentSummary?: string
+  suggestedAnswer?: string
+  extractedTerms?: string[]
   elapsedMs: number
+  llmUsed?: boolean
+  model?: string
+  reasoningContent?: string
+  llmError?: string | null
   routedKbs: Array<{
     kbId: string
     kbName: string
     score: number
+    routeReason?: string
     matchedChunks: KbChunk[]
   }>
   blockedKbs: Array<{
@@ -1300,6 +1662,41 @@ interface RouteResult {
     ruleName: string
     originalText: string
   }>
+}
+
+interface UploadClassifyResult {
+  uploadSessionId: string
+  fileName: string
+  extension: string
+  charCount: number
+  pageCount: number
+  estimatedChunkCount: number
+  textPreview?: string
+  matchMode: 'EXISTING' | 'CREATE_NEW'
+  targetKbId: string
+  targetKbName: string
+  confidence: number
+  reason: string
+  summary?: string
+  suggestedDocRefNo?: string
+  suggestedDocType?: 'RULES' | 'SOP'
+  suggestedSecurityLevel?: 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL'
+  suggestedTags?: string[]
+  alternativeKbIds?: string[]
+  suggestedNewKb?: {
+    kbId: string
+    kbName: string
+    industryDomain: string
+    docType: 'RULES' | 'SOP'
+    securityLevel: 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL'
+    sceneDescription: string
+    tags: string[]
+  }
+  llmUsed?: boolean
+  model?: string
+  elapsedMs?: number
+  reasoningContent?: string
+  llmError?: string | null
 }
 
 const auth = useAuthStore()
@@ -1347,8 +1744,30 @@ const impactResult = ref<{
 } | null>(null)
 
 const routeQuery = ref('')
+const models=useModels()
 const routeLoading = ref(false)
 const routeResult = ref<RouteResult | null>(null)
+const routeStreamStage = ref('PREPARE')
+const routeStreamStageLabel = ref('')
+const routeStreamReasoning = ref('')
+const routeElapsedSec = ref(0)
+let routeTimer: ReturnType<typeof setInterval> | null = null
+let routeAbortController: AbortController | null = null
+
+const routeStages: ThinkingStage[] = [
+  { key: 'PREPARE', label: '装载目录' },
+  { key: 'THINKING', label: '语义推理' },
+  { key: 'GENERATING', label: '生成路由' },
+  { key: 'VERIFYING', label: 'ACL 核验' }
+]
+
+const uploadClassifyStages: ThinkingStage[] = [
+  { key: 'PARSING', label: '解析正文' },
+  { key: 'THINKING', label: '分类推理' },
+  { key: 'GENERATING', label: '生成建议' },
+  { key: 'DONE', label: '待确认保存' }
+]
+
 const routeSamples = [
   '公交备用车电量不足60%能顶班吗',
   '大额招采标底50万元查询',
@@ -1554,19 +1973,69 @@ async function runImpactScan() {
   }
 }
 
+function cancelRouteStream() {
+  if (routeAbortController) {
+    routeAbortController.abort()
+    routeAbortController = null
+  }
+}
+
 async function runRouteTest() {
   if (!routeQuery.value.trim()) {
     auth.showToast('请输入测试问句', 'amber')
     return
   }
+  cancelRouteStream()
   routeLoading.value = true
+  routeResult.value = null
+  routeStreamStage.value = 'PREPARE'
+  routeStreamStageLabel.value = '正在装载知识库目录与权限上下文'
+  routeStreamReasoning.value = ''
+  routeElapsedSec.value = 0
+  routeAbortController = new AbortController()
+  routeTimer = setInterval(() => {
+    routeElapsedSec.value += 1
+  }, 1000)
+
   try {
-    const res = await http.post<ApiResponse<RouteResult>>('/kb/route-test', { query: routeQuery.value.trim() })
-    routeResult.value = res.data.data
+    const done = await consumePostSseStream(
+      '/api/kb/route-test-stream',
+      JSON.stringify({ query: routeQuery.value.trim(), ...models.params }),
+      {
+        contentType: 'application/json',
+        signal: routeAbortController.signal,
+        callbacks: {
+          onStage(st) {
+            if (st.stage) routeStreamStage.value = st.stage
+            if (st.label) routeStreamStageLabel.value = st.label
+          },
+          onReasoning(delta) {
+            routeStreamReasoning.value += delta
+          }
+        }
+      }
+    )
+    if (!done) {
+      throw new Error('路由试算连接提前中断，未收到结果')
+    }
+    const parsed = done as unknown as RouteResult
+    if (!parsed.reasoningContent && routeStreamReasoning.value) {
+      parsed.reasoningContent = routeStreamReasoning.value
+    }
+    routeResult.value = parsed
   } catch (err: any) {
-    auth.showToast(err?.response?.data?.message || '路由试算失败', 'danger')
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      auth.showToast('已取消本次路由试算', 'info')
+    } else {
+      auth.showToast(err?.message || err?.response?.data?.message || '路由试算失败', 'danger')
+    }
   } finally {
     routeLoading.value = false
+    routeAbortController = null
+    if (routeTimer) {
+      clearInterval(routeTimer)
+      routeTimer = null
+    }
   }
 }
 
@@ -1801,33 +2270,96 @@ async function handleDeleteChunk(ch: KbChunk) {
 }
 
 /* =====================================================================
-   MODAL 4: 制度文件上传解析入库
+   MODAL 4: 制度文件上传解析入库（可选 AI 自动分类 + 思考过程 + 用户确认保存）
    ===================================================================== */
+let uploadClassifyTimer: ReturnType<typeof setInterval> | null = null
+let uploadClassifyAbort: AbortController | null = null
+
 const uploadModal = ref({
   open: false,
+  mode: 'AI' as 'AI' | 'MANUAL',
+
+  manualKbId: '',
   file: null as File | null,
   docRefNo: '',
   effectiveDate: new Date().toISOString().slice(0, 10),
-  autoSplit: true
+  tagsText: '',
+  autoSplit: true,
+  classifying: false,
+  streamStage: 'PARSING',
+  streamStageLabel: '',
+  streamReasoning: '',
+  elapsedSec: 0,
+  classifyResult: null as UploadClassifyResult | null,
+  confirmCreateNew: false,
+  confirmKbId: '',
+  newKb: {
+    kbId: '',
+    kbName: '',
+    industryDomain: 'GENERAL',
+    docType: 'RULES' as 'RULES' | 'SOP',
+    securityLevel: 'INTERNAL' as 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL',
+    sceneDescription: '',
+    tags: [] as string[]
+  }
 })
 
-function openUploadModal() {
+function cancelUploadClassifyStream() {
+  if (uploadClassifyAbort) {
+    uploadClassifyAbort.abort()
+    uploadClassifyAbort = null
+  }
+}
+
+function openUploadModal(mode: 'AI' | 'MANUAL' = 'AI', targetKbId?: string) {
+  cancelUploadClassifyStream()
+  const fallbackKb = targetKbId || selectedKbId.value || spaces.value[0]?.kbId || ''
   uploadModal.value = {
     open: true,
+    mode,
+
+    manualKbId: fallbackKb,
     file: null,
     docRefNo: '',
     effectiveDate: new Date().toISOString().slice(0, 10),
-    autoSplit: true
+    tagsText: '',
+    autoSplit: true,
+    classifying: false,
+    streamStage: 'PARSING',
+    streamStageLabel: '',
+    streamReasoning: '',
+    elapsedSec: 0,
+    classifyResult: null,
+    confirmCreateNew: false,
+    confirmKbId: fallbackKb,
+    newKb: {
+      kbId: '',
+      kbName: '',
+      industryDomain: auth.industryDomains[0]?.domainCode || 'GENERAL',
+      docType: 'RULES',
+      securityLevel: 'INTERNAL',
+      sceneDescription: '',
+      tags: []
+    }
   }
+}
+
+function closeUploadModal() {
+  cancelUploadClassifyStream()
+  uploadModal.value.open = false
 }
 
 function onUploadFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   uploadModal.value.file = input.files?.[0] || null
+  // 切换新文件时重置上次 AI 分类结果，避免误将旧结果提交
+  uploadModal.value.classifyResult = null
+  uploadModal.value.streamReasoning = ''
 }
 
-async function submitUploadFile() {
-  if (!selectedKb.value || !uploadModal.value.file) return
+async function submitManualUploadFile() {
+  const kbId = uploadModal.value.manualKbId || selectedKb.value?.kbId
+  if (!kbId || !uploadModal.value.file) return
   saving.value = true
   try {
     const fd = new FormData()
@@ -1837,11 +2369,12 @@ async function submitUploadFile() {
     fd.append('autoSplit', String(uploadModal.value.autoSplit))
 
     const res = await http.post<ApiResponse<{ importedCount: number; fileName: string }>>(
-      `/kb/spaces/${encodeURIComponent(selectedKb.value.kbId)}/upload`,
+      `/kb/spaces/${encodeURIComponent(kbId)}/upload`,
       fd,
       { headers: { 'Content-Type': 'multipart/form-data' } }
     )
     uploadModal.value.open = false
+    selectedKbId.value = kbId
     auth.showToast(`已从 ${res.data.data.fileName} 解析导入 ${res.data.data.importedCount} 条切片`, 'success')
     await loadCatalog()
     await loadChunksForSelected()
@@ -1851,6 +2384,148 @@ async function submitUploadFile() {
     saving.value = false
   }
 }
+
+async function runAiUploadClassify() {
+  if (!uploadModal.value.file) return
+  cancelUploadClassifyStream()
+  uploadModal.value.classifying = true
+  uploadModal.value.classifyResult = null
+  uploadModal.value.streamStage = 'PARSING'
+  uploadModal.value.streamStageLabel = '正在解析上传文件正文与结构'
+  uploadModal.value.streamReasoning = ''
+  uploadModal.value.elapsedSec = 0
+  uploadClassifyAbort = new AbortController()
+  uploadClassifyTimer = setInterval(() => {
+    uploadModal.value.elapsedSec += 1
+  }, 1000)
+
+  try {
+    const fd = new FormData()
+    fd.append('file', uploadModal.value.file)
+    fd.append('model', models.selected)
+    fd.append('reasoningEffort', models.effort)
+    if (selectedKbId.value) fd.append('hintKbId', selectedKbId.value)
+
+    const done = await consumePostSseStream('/api/kb/upload-classify-stream', fd, {
+      signal: uploadClassifyAbort.signal,
+      callbacks: {
+        onStage(st) {
+          if (st.stage) uploadModal.value.streamStage = st.stage
+          if (st.label) uploadModal.value.streamStageLabel = st.label
+        },
+        onReasoning(delta) {
+          uploadModal.value.streamReasoning += delta
+        }
+      }
+    })
+    if (!done) {
+      throw new Error('智能分类连接提前中断，未收到分类结果')
+    }
+    const res = done as unknown as UploadClassifyResult
+    if (!res.reasoningContent && uploadModal.value.streamReasoning) {
+      res.reasoningContent = uploadModal.value.streamReasoning
+    }
+    uploadModal.value.classifyResult = res
+    uploadModal.value.confirmCreateNew = res.matchMode === 'CREATE_NEW'
+    uploadModal.value.confirmKbId =
+      res.matchMode === 'EXISTING' && spaces.value.some((s) => s.kbId === res.targetKbId)
+        ? res.targetKbId
+        : spaces.value[0]?.kbId || ''
+    if (res.suggestedDocRefNo && !uploadModal.value.docRefNo.trim()) {
+      uploadModal.value.docRefNo = res.suggestedDocRefNo
+    }
+    uploadModal.value.tagsText = (res.suggestedTags || []).join(', ')
+    if (res.suggestedNewKb) {
+      uploadModal.value.newKb = {
+        kbId: res.suggestedNewKb.kbId || '',
+        kbName: res.suggestedNewKb.kbName || '',
+        industryDomain: res.suggestedNewKb.industryDomain || auth.industryDomains[0]?.domainCode || 'GENERAL',
+        docType: res.suggestedNewKb.docType || 'RULES',
+        securityLevel: res.suggestedNewKb.securityLevel || 'INTERNAL',
+        sceneDescription: res.suggestedNewKb.sceneDescription || '',
+        tags: res.suggestedNewKb.tags || []
+      }
+    }
+    auth.showToast(`${modelDisplayName(res.model)} 已完成自动分类，请核对后点击确认保存`, 'info')
+  } catch (err: any) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      auth.showToast('已取消本次 AI 分类', 'info')
+    } else {
+      auth.showToast(err?.message || 'AI 智能分类失败', 'danger')
+    }
+  } finally {
+    uploadModal.value.classifying = false
+    uploadClassifyAbort = null
+    if (uploadClassifyTimer) {
+      clearInterval(uploadClassifyTimer)
+      uploadClassifyTimer = null
+    }
+  }
+}
+
+async function confirmAiClassifiedUpload() {
+  const res = uploadModal.value.classifyResult
+  if (!res) return
+  if (uploadModal.value.confirmCreateNew) {
+    if (!uploadModal.value.newKb.kbId.trim() || !uploadModal.value.newKb.kbName.trim()) {
+      auth.showToast('请填写新建知识库的编码与名称', 'amber')
+      return
+    }
+  } else if (!uploadModal.value.confirmKbId) {
+    auth.showToast('请选择要归入的目标知识库', 'amber')
+    return
+  }
+
+  saving.value = true
+  try {
+    const tags = uploadModal.value.tagsText
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    const confirmRes = await http.post<
+      ApiResponse<{ kbId: string; kbName: string; createdNewSpace: boolean; fileName: string; importedCount: number }>
+    >('/kb/upload-confirm', {
+      uploadSessionId: res.uploadSessionId,
+      createNewKb: uploadModal.value.confirmCreateNew,
+      kbId: uploadModal.value.confirmKbId,
+      newKb: uploadModal.value.confirmCreateNew
+        ? {
+            ...uploadModal.value.newKb,
+            kbId: uploadModal.value.newKb.kbId.trim().toUpperCase(),
+            kbName: uploadModal.value.newKb.kbName.trim(),
+            tags
+          }
+        : undefined,
+      docRefNo: uploadModal.value.docRefNo.trim(),
+      effectiveDate: uploadModal.value.effectiveDate,
+      autoSplit: uploadModal.value.autoSplit,
+      tags
+    })
+
+    const data = confirmRes.data.data
+    uploadModal.value.open = false
+    selectedKbId.value = data.kbId
+    auth.showToast(
+      data.createdNewSpace
+        ? `已新建知识库「${data.kbName}」并导入 ${data.importedCount} 条切片`
+        : `已将 ${data.fileName} 归入「${data.kbName}」，共导入 ${data.importedCount} 条切片`,
+      'success'
+    )
+    await reloadAll()
+  } catch (err: any) {
+    auth.showToast(err?.response?.data?.message || '确认保存入库失败', 'danger')
+  } finally {
+    saving.value = false
+  }
+}
+
+onBeforeUnmount(() => {
+  cancelRouteStream()
+  cancelUploadClassifyStream()
+  if (routeTimer) clearInterval(routeTimer)
+  if (uploadClassifyTimer) clearInterval(uploadClassifyTimer)
+})
 
 /* =====================================================================
    MODAL 5: 强制规章 Rules CRUD + AI 编译 SpEL
@@ -1945,8 +2620,9 @@ async function compileSpelFromOriginalText() {
     >('/rules/compile-from-text', {
       originalText: f.originalText.trim(),
       docRefNo: f.docRefNo.trim(),
-      boundActionCode: f.boundActionCode
-    })
+      boundActionCode: f.boundActionCode,
+      ...models.params
+    },{timeout:130000})
     const d = res.data.data
     if (!f.ruleName.trim()) f.ruleName = d.ruleName
     f.spelExpression = d.spelExpression

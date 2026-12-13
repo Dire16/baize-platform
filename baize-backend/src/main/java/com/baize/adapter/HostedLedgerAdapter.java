@@ -75,7 +75,8 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
             args.addAll(allowedDepots);
         }
 
-        if ("OWNER_ONLY".equalsIgnoreCase(ctx.getRowScopeMode()) && "Incident".equalsIgnoreCase(objectType)) {
+        if (("OWNER_ONLY".equalsIgnoreCase(ctx.getRowScopeMode()) && "Incident".equalsIgnoreCase(objectType))
+                || "LeaveRequest".equalsIgnoreCase(objectType)) {
             sql.append(" AND owner_id = ?");
             args.add(ctx.getUserCode());
         }
@@ -123,6 +124,10 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
             permissionGuard.assertDepotAccess(ctx, depotId);
         }
         String objectType = String.valueOf(r.get("object_type_code"));
+        if (ctx != null && (("OWNER_ONLY".equalsIgnoreCase(ctx.getRowScopeMode()) && "Incident".equals(objectType))
+                || "LeaveRequest".equals(objectType)) && !ctx.getUserCode().equals(r.get("owner_id"))) {
+            throw new BizException(ErrorCode.NOT_FOUND, "当前范围内未找到该记录");
+        }
         Map<String, Object> rawProps = parseMap((String) r.get("props"));
         Map<String, Object> roleViewConfig = loadRoleViewConfig(objectType);
         Map<String, Object> props = (applyProjection && ctx != null)

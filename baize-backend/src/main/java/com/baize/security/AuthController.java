@@ -74,14 +74,19 @@ public class AuthController {
     @PostMapping("/auth/login")
     public ApiResponse<Map<String, Object>> login(@Valid @RequestBody LoginRequest request) {
         UserOrgRepository.AuthCredentialRecord cred = userOrgRepository.findAuthRecordByLoginId(request.getUsername())
-                .orElseThrow(() -> new BizException(ErrorCode.INVALID_CREDENTIALS, "账号或密码错误"));
+                .orElseThrow(() -> {
+                    auditLogService.loginDenied(null, "INVALID_CREDENTIALS");
+                    return new BizException(ErrorCode.INVALID_CREDENTIALS, "账号或密码错误");
+                });
 
         if (!"ACTIVE".equalsIgnoreCase(cred.getStatus())) {
+            auditLogService.loginDenied(userOrgRepository.findAnyByUserCode(cred.getUserCode()).orElse(null),"ACCOUNT_DISABLED");
             throw new BizException(ErrorCode.ACCOUNT_DISABLED, "账号 [" + cred.getUsername() + "] 已被禁用，请联系管理员");
         }
 
         Instant now = Instant.now();
         if (cred.getLockedUntil() != null && cred.getLockedUntil().isAfter(now)) {
+            auditLogService.loginDenied(userOrgRepository.findByUserCode(cred.getUserCode()).orElse(null),"ACCOUNT_LOCKED");
             long remainMin = Math.max(1, Duration.between(now, cred.getLockedUntil()).toMinutes() + 1);
             throw new BizException(ErrorCode.ACCOUNT_LOCKED, "账号已临时锁定，请 " + remainMin + " 分钟后重试或联系管理员重置密码");
         }
@@ -90,6 +95,8 @@ public class AuthController {
             int nextFail = cred.getLoginFailCount() + 1;
             Instant lockUntil = nextFail >= maxLoginFailures ? now.plus(Duration.ofMinutes(lockMinutes)) : null;
             userOrgRepository.recordLoginFailure(cred.getUserCode(), nextFail, lockUntil);
+            auditLogService.loginDenied(userOrgRepository.findByUserCode(cred.getUserCode()).orElse(null),
+                    lockUntil != null ? "ACCOUNT_LOCKED" : "INVALID_CREDENTIALS");
             if (lockUntil != null) {
                 throw new BizException(ErrorCode.ACCOUNT_LOCKED,
                         String.format("密码连续输错 %d 次，账号已锁定 %d 分钟", nextFail, lockMinutes));

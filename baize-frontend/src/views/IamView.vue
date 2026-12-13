@@ -7,7 +7,7 @@
           <h2 class="text-[16px] font-semibold text-slate-900 tracking-[-0.015em]">系统管理</h2>
         </div>
         <div class="flex items-center gap-2">
-          <button type="button" class="bz-btn-secondary h-8 px-3 text-[12px]" :disabled="loading" @click="reloadAll">
+          <button v-if="activeTab!=='models'" type="button" class="bz-btn-secondary h-8 px-3 text-[12px]" :disabled="loading" @click="reloadAll">
             刷新数据
           </button>
           <button v-if="activeTab === 'users'" type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateUser">
@@ -19,29 +19,31 @@
           <button v-else-if="activeTab === 'departments'" type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDept(null)">
             + 新建部门
           </button>
-          <button v-else type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDomain">
+          <button v-else-if="activeTab==='domains'" type="button" class="bz-btn-primary h-8 px-3.5 text-[12px]" @click="openCreateDomain">
             + 新建行业域
           </button>
         </div>
       </div>
 
       <div class="flex items-center gap-6 border-t border-slate-100 overflow-x-auto overflow-y-hidden">
-        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'users' }" @click="activeTab = 'users'">
+        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'users' }" @click="switchTab('users')">
           <span>用户管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ users.length }}</span>
         </button>
-        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'roles' }" @click="activeTab = 'roles'">
+        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'roles' }" @click="switchTab('roles')">
           <span>角色管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ roles.length }}</span>
         </button>
-        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'departments' }" @click="activeTab = 'departments'">
+        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'departments' }" @click="switchTab('departments')">
           <span>部门管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ deptFlat.length }}</span>
         </button>
-        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'domains' }" @click="activeTab = 'domains'">
+        <button type="button" class="bz-tab-btn" :class="{ active: activeTab === 'domains' }" @click="switchTab('domains')">
           <span>行业域管理</span>
           <span class="bz-tag tabular text-[10.5px]">{{ domains.length }}</span>
         </button>
+        <button v-if="auth.currentUser?.roleCodes?.includes('CONFIG_ADMIN')||auth.currentUser?.roleCode==='CONFIG_ADMIN'"
+          type="button" class="bz-tab-btn" :class="{active:activeTab==='models'}" @click="switchTab('models')">模型服务</button>
       </div>
     </div>
 
@@ -392,6 +394,7 @@
     <!-- =================================================================
          TAB 4: 行业域管理（驱动元本体、沙盘策略与萃取工作台动态分类）
          ================================================================= -->
+    <ModelSettings v-else-if="activeTab==='models'" ref="modelSettings"/>
     <div v-else class="flex-1 min-h-0 bz-surface flex flex-col overflow-hidden">
       <div class="p-3.5 border-b border-slate-200 flex flex-wrap items-center gap-2 shrink-0">
         <input
@@ -1034,6 +1037,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelSettings from '@/components/ModelSettings.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import http, { type ApiResponse, extractErrorMessage } from '@/api/http'
 import { useAuthStore, type UserContext } from '@/stores/auth'
@@ -1104,7 +1108,12 @@ interface IndustryDomainItem {
 
 const auth = useAuthStore()
 
-const activeTab = ref<'users' | 'roles' | 'departments' | 'domains'>('users')
+type Tab = 'users'|'roles'|'departments'|'domains'|'models'
+const activeTab=ref<Tab>('users')
+const modelSettings=ref<InstanceType<typeof ModelSettings>>()
+function switchTab(tab:Tab){
+  if(tab!==activeTab.value && (!modelSettings.value||modelSettings.value.canLeave()))activeTab.value=tab
+}
 const loading = ref(false)
 const saving = ref(false)
 

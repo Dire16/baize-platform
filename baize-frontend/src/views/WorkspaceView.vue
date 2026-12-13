@@ -1,1188 +1,489 @@
 <template>
-  <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0">
-    <!-- LEFT: 授权范围内事件 + 业务知识库授权状态 -->
-    <section class="lg:col-span-3 glass-panel p-3.5 flex flex-col min-h-0">
-      <div class="flex items-center justify-between pb-2.5 shrink-0">
-        <div>
-          <h2 class="text-[14px] font-semibold text-slate-900">
-            {{ auth.currentUser?.roleCode === 'FIELD_MECHANIC' ? '分派给我的工单' : '授权范围内事件' }}
-          </h2>
-          <p class="text-[11.5px] text-slate-500">点击自动预分析与双方案比选</p>
-        </div>
-        <span class="text-[11.5px] font-semibold tabular px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700">
-          {{ filteredIncidents.length }}
-        </span>
+  <div v-if="ws.switching || !ws.scope" class="bz-surface flex-1 grid place-items-center">
+    <LatticeLoader v-if="ws.pending || ws.switching" label="载入数据域"/>
+    <div v-else class="text-slate-500 text-center">{{ws.error || '暂无可用数据域'}}
+      <button class="bz-btn-secondary ml-3 px-3 h-8" @click="ws.load">重试</button>
+    </div>
+  </div>
+  <div v-else class="workbench" :class="{anchored:!!entry}">
+    <div v-if="drawer" class="shade" @click="drawer=''"></div>
+    <aside class="inbox bz-surface" :class="{opened:drawer==='inbox'}">
+      <div class="flex items-center gap-3 px-3 shrink-0 border-b">
+        <button v-for="t in tabs" :key="t" class="h-12 text-[12.5px] text-slate-500" :class="{active:t===tab}" @click="tab=t">
+          {{t}}<span v-if="t==='待办' && (todos.length || auth.messageCount)" class="text-blue-700 tabular ml-1">{{todos.length+auth.messageCount}}</span>
+        </button>
+        <button @click="reload()" class="bz-btn-ghost ml-auto w-6 h-7" aria-label="刷新列表" title="刷新列表">
+          <svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M17 4v5h-5M17 9a7 7 0 1 0-1 5"/></svg>
+        </button>
       </div>
-
-      <div class="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
-        <div
-          v-if="filteredIncidents.length === 0"
-          class="rounded-[16px] bg-white/60 border border-dashed border-slate-300 p-4 text-center text-[12px] text-slate-500"
-        >
-          当前场景与岗位权限范围内暂无可见工单。<br />
-          可切换上方场景或角色查看其他场站数据。
-        </div>
-
-        <div
-          v-for="inc in filteredIncidents"
-          :key="inc.instanceCode"
-          class="glass-card glass-card-hover p-3 cursor-pointer"
-          :class="anchoredCode === inc.instanceCode ? 'ring-2 ring-blue-500/40 bg-white/95' : ''"
-          @click="anchorIncidentAndAnalyze(inc)"
-        >
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <span class="font-semibold text-[13px] text-slate-900">
-              {{ inc.properties.assetCode || inc.instanceCode }}
-            </span>
-            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full border" :class="statusBadgeClass(inc.status)">
-              {{ statusLabel(inc.status) }}
-            </span>
-          </div>
-          <div class="text-[12px] text-slate-600 line-clamp-2 mb-2">{{ inc.title }}</div>
-          <div class="flex items-center justify-between text-[11px] text-slate-400">
-            <span>{{ inc.depotName }}</span>
-            <span class="text-blue-600 font-medium">沙盘处置 →</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 业务知识库授权状态 -->
-      <div class="pt-3 mt-2 border-t border-slate-200/70 space-y-1.5 shrink-0">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-semibold text-slate-400">业务知识库授权状态</span>
-          <button type="button" class="text-[11px] text-blue-600 hover:underline" @click="router.push('/knowledge')">
-            管理 →
+      <div class="p-2 flex-1 overflow-y-auto">
+        <div v-if="error" class="notice">{{error}}<button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
+        <template v-else-if="tab==='会话'">
+          <button v-for="s in sessions" :key="s.id" class="event" :class="{current:session===s}" @click="change(s)">
+            <b class="truncate block">{{s.name}}</b>
+            <small>{{s.messages.length}} 条请求</small>
           </button>
-        </div>
-        <div class="space-y-1 max-h-[132px] overflow-y-auto pr-0.5">
-          <div
-            v-for="kb in kbCatalog"
-            :key="kb.kbId"
-            class="px-2.5 py-1.5 rounded-[10px] text-[11px] flex items-center justify-between gap-1.5"
-            :class="
-              kb.authorized
-                ? 'bg-white/80 border border-white text-slate-700'
-                : 'bg-slate-100/70 border border-slate-200/60 text-slate-400'
-            "
-          >
-            <span class="truncate flex items-center gap-1.5">
-              <span
-                class="w-1.5 h-1.5 rounded-full shrink-0"
-                :class="kb.authorized ? (kb.docType === 'RULES' ? 'bg-orange-500' : 'bg-blue-500') : 'bg-slate-300'"
-              ></span>
-              <span class="truncate">{{ kb.kbName }}</span>
+          <p class="notice">会话仅在本次工作台保留</p>
+        </template>
+        <template v-else>
+          <RouterLink v-if="tab==='待办' && auth.hasMenu('events')" to="/events" class="block px-2 py-2 text-xs text-blue-700">
+            协同消息和工单 · {{auth.messageCount}} 条消息待办
+          </RouterLink>
+          <button v-for="row in rows" :key="row.instanceCode" class="event" :class="{current:entry?.graph.center.instanceCode===row.instanceCode}"
+            :disabled="submitting" @click="inspect(row)">
+            <span class="flex items-center gap-2">
+              <b class="truncate" :title="row.title">{{row.properties.assetCode||row.instanceCode}}</b>
+              <i class="ml-auto shrink-0" :class="{urgent:row.status==='OPEN'}">{{status(row.status)}}</i>
             </span>
-            <span v-if="kb.authorized && kb.docType === 'RULES'" class="text-[10px] font-bold text-orange-600 shrink-0">
-              Rules
-            </span>
-            <span v-else-if="kb.authorized" class="text-[10px] text-blue-600 shrink-0">SOP</span>
-            <span v-else class="text-[10px] text-slate-400 shrink-0">未授权</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- CENTER: 白泽 · 权限感知协同助手 -->
-    <section class="lg:col-span-6 glass-panel p-4 flex flex-col min-h-0">
-      <div class="pb-3 border-b border-slate-200/70 space-y-2.5 shrink-0">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-blue-600 to-sky-400 shadow-sm shadow-blue-400/50"></span>
-            <h2 class="text-[14.5px] font-semibold text-slate-900">白泽 · 权限感知协同助手</h2>
-            <button
-              type="button"
-              class="text-[10.5px] px-2.5 py-0.5 rounded-full border font-medium transition flex items-center gap-1"
-              :class="
-                llmStatus.configured
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                  : 'bg-amber-50 text-amber-700 border-amber-200'
-              "
-              title="点击实时 Ping 公司大模型连通性"
-              @click="pingLlmNow"
-            >
-              <span class="w-1.5 h-1.5 rounded-full" :class="llmStatus.configured ? 'bg-emerald-500' : 'bg-amber-500'"></span>
-              <span>{{ llmStatus.configured ? `公司模型 ${llmStatus.fastModel} 在线` : '离线兜底模式' }}</span>
-            </button>
-          </div>
-          <div
-            v-if="anchoredIncident"
-            class="glass-pill px-2.5 py-1 text-[11.5px] text-blue-700 flex items-center gap-1.5"
-          >
-            <span>已锚定：<strong>{{ anchoredIncident.properties.assetCode || anchoredIncident.instanceCode }}</strong></span>
-            <button type="button" class="hover:text-blue-900" @click="anchoredCode = null">✕</button>
-          </div>
-          <span v-else class="text-[11.5px] text-slate-400">配置化沙盘 · 规章 Rules · 动态表单</span>
-        </div>
-
-        <!-- Role-Specific Quick Prompts -->
-        <div class="flex flex-wrap gap-1.5">
-          <button
-            v-for="q in quickPrompts"
-            :key="q.label"
-            type="button"
-            class="px-3 py-1 rounded-full text-[11.5px] font-medium transition"
-            :class="
-              q.danger
-                ? 'bg-red-50/85 text-red-700 border border-red-200/80 hover:bg-red-100/80'
-                : q.rule
-                  ? 'bg-orange-50/90 text-orange-800 border border-orange-200/90 hover:bg-orange-100/80'
-                  : 'bg-white/85 text-slate-700 border border-white hover:border-blue-300 hover:text-blue-700 shadow-sm'
-            "
-            @click="handlePromptClick(q)"
-          >
-            {{ q.label }}
+            <span class="line-clamp-2 text-xs text-slate-500 leading-5 mt-1">{{row.title}}</span>
+            <small v-if="tab==='待办'">待补恢复时间</small>
           </button>
-        </div>
-      </div>
-
-      <!-- Chat Stream -->
-      <div ref="chatContainer" class="flex-1 overflow-y-auto py-3.5 space-y-3.5 pr-1">
-        <template v-for="m in messages" :key="m.id">
-          <!-- User Bubble -->
-          <div v-if="m.sender === 'user'" class="flex justify-end animate-in">
-            <div class="max-w-[82%] rounded-[18px] rounded-tr-[6px] bg-gradient-to-br from-[#0071E3] to-[#2563EB] text-white px-4 py-2.5 text-[13px] shadow-md shadow-blue-500/15">
-              {{ m.text }}
-            </div>
-          </div>
-
-          <!-- Blocked Red Card (real backend 403) -->
-          <div v-else-if="m.blockedCard" class="animate-in glass-danger p-4 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 text-red-700 font-semibold text-[13.5px]">
-                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                </svg>
-                <span>权限引擎硬拦截 · 拒绝执行</span>
-              </div>
-              <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
-                {{ m.blockedCard.policyCode }}
-              </span>
-            </div>
-            <p class="text-[12.5px] text-slate-700">{{ m.blockedCard.reason }}</p>
-            <div class="rounded-[12px] bg-white/75 border border-red-200/60 px-3 py-2 text-[11.5px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
-              <span>拦截防线：{{ m.blockedCard.detail }}</span>
-              <span class="font-mono text-red-700 font-medium">已记入安全审计 {{ m.blockedCard.auditId }}</span>
-            </div>
-          </div>
-
-          <!-- Assistant Rich Card -->
-          <div v-else class="animate-in space-y-2.5 max-w-[98%]">
-            <div class="glass-card p-3.5 text-[13px] text-slate-800 space-y-2.5">
-              <div class="whitespace-pre-wrap leading-relaxed" v-html="m.text"></div>
-              <div v-if="m.llmMeta" class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[10.5px] text-slate-400 font-mono">
-                <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">
-                  模型 {{ m.llmMeta.model }}
-                </span>
-                <span>耗时 {{ m.llmMeta.elapsedMs }}ms</span>
-                <span v-if="m.llmMeta.totalTokens">Tokens {{ m.llmMeta.totalTokens }}</span>
-                <span v-if="m.llmMeta.traceId">审计 {{ m.llmMeta.traceId }}</span>
-              </div>
-
-              <!-- 老师傅实战经验提示 -->
-              <div
-                v-if="m.veteranExp"
-                class="rounded-[14px] bg-gradient-to-r from-indigo-50/90 via-blue-50/75 to-white/90 border border-indigo-200/80 p-3 space-y-1"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="text-[11.5px] font-semibold text-indigo-800">
-                    老师傅实战经验提示（已挂载至本体节点）
-                  </span>
-                  <span class="text-[10.5px] px-2 py-0.5 rounded-full bg-white/90 border border-indigo-200/80 text-indigo-700 font-medium">
-                    {{ m.veteranExp.author }} · 复用 {{ m.veteranExp.reuseCount }} 次
-                  </span>
-                </div>
-                <p class="text-[12px] text-slate-700 leading-relaxed">{{ m.veteranExp.tip }}</p>
-                <div class="text-[11px] text-indigo-600 font-medium">实战成效：{{ m.veteranExp.savedDesc }}</div>
-              </div>
-
-              <!-- 自主路由知识库 & 强制 RULES -->
-              <div
-                v-if="m.kbRoute"
-                class="space-y-2"
-                :class="m.kbRoute.kind === 'RULES' ? 'glass-rule p-3.5' : 'rounded-[14px] bg-blue-50/70 border border-blue-200/75 p-3'"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <span v-if="m.kbRoute.kind === 'RULES'" class="rule-badge">必须遵守 · 规章 RULES</span>
-                    <span v-else class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
-                      参考业务知识
-                    </span>
-                    <span class="text-[12px] font-semibold text-slate-800">自主路由命中：{{ m.kbRoute.kbName }}</span>
-                  </div>
-                </div>
-                <div
-                  v-for="r in m.kbRoute.rules"
-                  :key="r.code"
-                  class="rounded-[12px] bg-white/90 border p-2.5 space-y-1"
-                  :class="m.kbRoute.kind === 'RULES' ? 'border-orange-200/90' : 'border-blue-200/70'"
-                >
-                  <div class="flex items-center gap-1.5 font-semibold text-[12.5px] text-orange-900">
-                    <span class="rule-inline-tag">{{ r.code }}</span>
-                    <span>{{ r.title }}</span>
-                  </div>
-                  <p class="text-[12px] text-slate-700 leading-relaxed">{{ r.content }}</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- 配置化双方案沙盘比选卡片 -->
-            <div v-if="m.simCard" class="glass-card p-3.5 space-y-2.5 bg-white/85">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
-                    配置化沙盘推演 · 决策前量化比选
-                  </span>
-                  <span class="text-[11px] font-mono text-slate-400">{{ m.simCard.configCode }}</span>
-                </div>
-                <span class="text-[11px] text-slate-400">纯 JSON + SpEL 驱动 · 选中同步下方派工单</span>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div
-                  v-for="p in m.simCard.plans"
-                  :key="p.planCode"
-                  class="p-3 flex flex-col justify-between gap-2.5 transition"
-                  :class="m.simCard.selectedPlanCode === p.planCode ? 'glass-sim-best' : 'glass-card bg-white/75'"
-                >
-                  <div class="space-y-2">
-                    <div class="flex items-start justify-between gap-1.5">
-                      <div class="font-semibold text-[13px] text-slate-900">{{ p.name }}</div>
-                      <span
-                        class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                        :class="p.recommended ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'"
-                      >
-                        {{ p.recommended ? '推荐' : '备选' }}
-                      </span>
-                    </div>
-                    <div class="text-[11.5px] text-slate-600 bg-white/80 rounded-[10px] px-2.5 py-1.5 border border-slate-200/60">
-                      {{ p.resourceMatched }}
-                    </div>
-                    <div class="grid grid-cols-3 gap-1.5 text-center">
-                      <div
-                        v-for="mt in p.metrics"
-                        :key="mt.label"
-                        class="rounded-[10px] bg-white/90 border border-slate-100 py-1.5 px-1"
-                      >
-                        <div class="text-[10.5px] text-slate-400">{{ mt.label }}</div>
-                        <div class="text-[13px] font-bold tabular" :class="mt.toneClass">{{ mt.val }}</div>
-                      </div>
-                    </div>
-                    <div
-                      class="text-[11px] font-medium px-2.5 py-1 rounded-[9px]"
-                      :class="p.rulePassed ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70' : 'bg-amber-50 text-amber-800 border border-amber-200/80'"
-                    >
-                      {{ p.ruleText }}
-                    </div>
-                  </div>
-                  <div class="flex justify-end pt-1 border-t border-slate-100">
-                    <button
-                      type="button"
-                      class="px-3 py-1 rounded-full text-[11.5px] font-medium transition"
-                      :class="
-                        m.simCard.selectedPlanCode === p.planCode
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'bg-white text-slate-700 border border-slate-200 hover:border-blue-400'
-                      "
-                      @click="selectSimPlan(m, p.planCode, p.resourceMatched)"
-                    >
-                      {{ m.simCard.selectedPlanCode === p.planCode ? '✓ 已选定此方案' : '切换采纳此方案' }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 动态表单卡片 -->
-            <div v-if="m.formCard" class="glass-card border-blue-200/80 p-4 space-y-3 bg-white/90">
-              <div v-if="m.formCard.submitted && m.formCard.receipt" class="glass-success p-4 space-y-2 animate-in">
-                <div class="flex items-center justify-between">
-                  <span class="text-emerald-800 font-semibold text-[13.5px]">
-                    ✓ 已通过四维二次鉴权与写回 · {{ m.formCard.targetSystem }}
-                  </span>
-                  <span class="font-mono text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                    {{ m.formCard.receipt.ticketNo }}
-                  </span>
-                </div>
-                <p class="text-[12.5px] text-slate-700">{{ m.formCard.receipt.detail }}</p>
-                <div class="text-[11.5px] text-slate-500">审计凭证：{{ m.formCard.receipt.traceId }}</div>
-              </div>
-
-              <template v-else>
-                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                  <div>
-                    <div class="text-[13.5px] font-semibold text-slate-900">{{ m.formCard.title }}</div>
-                    <div class="text-[11px] text-slate-400">动态表单推送 · 目标系统：{{ m.formCard.targetSystem }}</div>
-                  </div>
-                  <span v-if="m.formCard.boundRuleCode" class="rule-badge">已绑定 {{ m.formCard.boundRuleCode }}</span>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div v-for="f in m.formCard.fields" :key="f.key">
-                    <label class="text-[11.5px] text-slate-500 flex items-center justify-between mb-1">
-                      <span>{{ f.label }}</span>
-                      <span class="text-[10px] text-blue-600 bg-blue-50 px-1.5 rounded">{{ f.tag }}</span>
-                    </label>
-                    <input
-                      v-model="f.value"
-                      :disabled="f.disabled"
-                      class="apple-input w-full px-2.5 py-1.5 text-[12.5px]"
-                      :class="f.disabled ? 'bg-slate-50/80 text-slate-600' : ''"
-                    />
-                  </div>
-                </div>
-
-                <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <span class="text-[11px] text-slate-400">提交时触发后端四维二次鉴权与 SoD 校验</span>
-                  <button
-                    type="button"
-                    class="apple-btn-primary px-4 py-1.5 text-[12.5px] font-medium"
-                    @click="submitDynamicForm(m)"
-                  >
-                    确认并写回系统
-                  </button>
-                </div>
-              </template>
-            </div>
-          </div>
+          <p v-if="!rows.length" class="notice">{{loading?'正在加载…':tab==='待办'?'当前范围暂无交接待办':'当前范围暂无事件'}}</p>
         </template>
       </div>
-
-      <!-- Bottom Chat Input Bar -->
-      <div class="pt-2.5 shrink-0">
-        <div class="glass-bar rounded-full p-1.5 pl-2 flex items-center gap-2">
-          <button
-            type="button"
-            class="glass-pill px-3 py-1.5 text-[12px] font-medium text-blue-700 hover:bg-blue-50 shrink-0 flex items-center gap-1"
-            title="无数字化基层拍纸质巡检单/交接本直转动态表单"
-            @click="paperModalOpen = true"
-          >
-            <span>拍纸质单</span>
-          </button>
-          <input
-            v-model="inputText"
-            type="text"
-            placeholder="自然语言提问：OA请假 / 查故障双方案对比 / 查安全与招采红线..."
-            class="flex-1 bg-transparent text-[13px] text-slate-800 placeholder-slate-400 focus:outline-none min-w-0"
-            @keydown.enter="handleFreeSend"
-          />
-          <button
-            type="button"
-            class="apple-btn-primary px-4 py-1.5 text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-            :disabled="sendingChat"
-            @click="handleFreeSend"
-          >
-            <span>{{ sendingChat ? '思考中...' : '发送' }}</span>
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 5l7 7-7 7" />
-            </svg>
-          </button>
-        </div>
+      <button class="bz-btn-secondary m-3 h-8 shrink-0" @click="change()">＋ 新建会话</button>
+    </aside>
+    <section class="dialog bz-surface" :class="{empty:!session.messages.length}">
+      <header class="px-3 sm:px-4 flex h-12 items-center gap-2 border-b shrink-0">
+        <button class="bz-btn-secondary open-inbox px-2 h-7 text-xs" @click="drawer='inbox'">事件</button>
+        <h2 class="font-semibold text-sm truncate">{{entry?.graph.center.properties.assetCode||'智能协同工作台'}}</h2>
+        <SendTask v-if="auth.hasMenu('events')" ref="task" :key="auth.currentUser?.userCode"/>
+        <button v-if="entry" class="bz-btn-ghost text-xs px-1 h-7" :disabled="running||submitting" @click="unlink">解除关联</button>
+        <button v-if="entry" class="bz-btn-secondary open-map px-2 h-7 ml-auto" @click="drawer='map'">白泽图</button>
+        <button v-else class="bz-btn-ghost ml-auto h-8 w-8" aria-label="新建会话" title="新建会话" @click="change()">
+          <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M9 3H3v14h14v-6M9 9l7-7 2 2-7 7-3 1z"/></svg>
+        </button>
+      </header>
+      <div v-if="!session.messages.length" class="welcome">
+        <img :src="logo" width="54" height="54" class="rounded-xl mx-auto mb-4" alt="">
+        <h1 class="font-semibold tracking-tight text-[22px]">今天想聊什么？</h1>
       </div>
-    </section>
-
-    <!-- RIGHT: 白泽图 SVG + 实时审计留痕流 -->
-    <section class="lg:col-span-3 flex flex-col gap-3 min-h-0">
-      <!-- 白泽图 SVG + Real Ontology Graph Nodes -->
-      <div class="glass-panel p-3.5 shrink-0 space-y-2">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <h3 class="text-[13px] font-semibold text-slate-900">白泽图</h3>
-            <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">实时本体图谱</span>
-          </div>
-          <span class="text-[11px] text-blue-600 font-medium">
-            {{ liveGraph ? `${liveGraph.nodes.length} 节点 · ${liveGraph.edges.length} 边` : auth.scenario === 'bus' ? '公交模板' : '水务模板' }}
-          </span>
-        </div>
-        <svg viewBox="0 0 320 158" class="w-full h-[146px] select-none">
-          <line x1="160" y1="30" x2="160" y2="60" stroke="#cbd5e1" stroke-width="1.6" />
-          <line x1="160" y1="90" x2="62" y2="122" stroke="#93c5fd" stroke-width="1.6" />
-          <line x1="160" y1="90" x2="160" y2="122" stroke="#059669" stroke-width="1.6" />
-          <line x1="160" y1="90" x2="258" y2="122" stroke="#d97706" stroke-width="1.6" stroke-dasharray="3,3" />
-          <line x1="234" y1="74" x2="262" y2="26" stroke="#f97316" stroke-width="1.3" stroke-dasharray="3,2" />
-          <rect x="70" y="6" width="128" height="25" rx="12.5" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2" />
-          <text x="134" y="22.5" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">
-            {{ graphNode.site }}
-          </text>
-          <rect x="208" y="6" width="106" height="25" rx="12.5" fill="#fff7ed" stroke="#fb923c" stroke-width="1.2" />
-          <text x="261" y="22.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#c2410c">
-            {{ graphNode.rule }}
-          </text>
-          <rect x="78" y="60" width="164" height="32" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5" />
-          <text x="160" y="80" text-anchor="middle" font-size="12" font-weight="600" fill="#1d4ed8">
-            {{ graphNode.asset }}
-          </text>
-          <rect x="10" y="122" width="102" height="28" rx="12" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.2" />
-          <text x="61" y="140" text-anchor="middle" font-size="10.5" font-weight="500" fill="#0369a1">{{ graphNode.standby }}</text>
-          <rect x="118" y="122" width="84" height="28" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.2" />
-          <text x="160" y="140" text-anchor="middle" font-size="10.5" font-weight="600" fill="#059669">
-            {{ graphNode.wo }}
-          </text>
-          <rect x="208" y="122" width="102" height="28" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.2" />
-          <text x="259" y="140" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">{{ graphNode.todoLabel }}</text>
-        </svg>
-        <div v-if="liveGraph && liveGraph.nodes.length > 0" class="flex flex-wrap gap-1 pt-1 border-t border-slate-100">
-          <span
-            v-for="n in liveGraph.nodes.slice(0, 6)"
-            :key="n.id"
-            class="text-[10px] px-2 py-0.5 rounded-full border"
-            :class="
-              n.category === 'rule'
-                ? 'bg-orange-50 text-orange-700 border-orange-200'
-                : n.category === 'experience'
-                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                  : n.category === 'asset'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-slate-50 text-slate-600 border-slate-200'
-            "
-            :title="n.subtitle"
-          >
-            {{ n.label }}
-          </span>
-        </div>
-      </div>
-
-      <!-- 实时审计留痕流 -->
-      <div class="glass-panel p-3.5 flex-1 flex flex-col min-h-0">
-        <div class="flex items-center justify-between pb-2 shrink-0">
-          <h3 class="text-[13px] font-semibold text-slate-900">实时审计留痕流</h3>
-          <span class="text-[11px] text-slate-400 tabular">共 {{ localAudits.length }} 条</span>
-        </div>
-        <div class="flex-1 overflow-y-auto space-y-2 pr-0.5">
-          <div
-            v-for="a in localAudits"
-            :key="a.id"
-            class="rounded-[14px] bg-white/75 border border-white/95 p-2.5 text-[11.5px] space-y-1 shadow-sm"
-          >
-            <div class="flex items-center justify-between gap-1">
-              <span class="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                <span class="w-1.5 h-1.5 rounded-full" :class="a.type === 'POLICY_BLOCKED' ? 'bg-red-500' : a.type === 'ACTION_EXEC' ? 'bg-emerald-500' : 'bg-blue-500'"></span>
-                {{ a.actor }}
-              </span>
-              <span
-                class="text-[10.5px] px-1.5 py-0.5 rounded-full border"
-                :class="
-                  a.type === 'POLICY_BLOCKED'
-                    ? 'text-red-700 bg-red-50 border-red-200'
-                    : a.type === 'ACTION_EXEC'
-                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                      : 'text-blue-700 bg-blue-50 border-blue-200'
-                "
-              >
-                {{ a.type }}
-              </span>
+      <div v-else ref="scroll" class="stream min-h-0 overflow-y-auto flex-1">
+        <div class="lane space-y-7 py-5">
+          <div v-for="m in session.messages" :key="m.id" class="space-y-3">
+            <div v-if="m.files?.length" class="flex flex-wrap gap-2 justify-end">
+              <details v-for="(file,i) in m.files" :key="i" class="bz-card text-xs p-2 max-w-full">
+                <summary class="cursor-pointer break-all">{{file.name}}</summary>
+                <img v-if="file.url" :src="file.url" alt="上传的图片" class="max-h-52 mt-2">
+                <p class="max-h-40 overflow-auto whitespace-pre-wrap">{{file.preview||'仅预览 · 未提取文字'}}</p>
+              </details>
             </div>
-            <div class="text-slate-600 leading-snug">{{ a.summary }}</div>
-            <div class="flex items-center justify-between text-[10.5px] text-slate-400 tabular">
-              <span>{{ a.id }}</span>
-              <span>{{ a.time }}</span>
+            <div class="bubble">{{m.question}}</div>
+            <div v-if="m.chosen" class="text-right text-xs text-blue-700">已选择 · {{m.chosen}}</div>
+            <FormDispatch v-if="m.distribute && !m.text && m===session.messages[session.messages.length-1]" :scope-id="ws.selected"
+              :question="m.question==='下发表单'?'':m.question" :disabled="running"
+              @submitting="submitting=$event" @sent="Object.assign(m,$event)"/>
+            <p v-else-if="m.distribute && !m.text" class="text-xs text-slate-500">未下发，草稿已失效</p>
+            <button v-if="auth.hasMenu('events') && !m.busy && !m.target && !m.distribute && !m.batchId && m.question.length<=2000"
+              class="block ml-auto text-xs text-slate-500 hover:text-blue-700" @click="task?.open(m.question)">转为协同待办</button>
+            <div v-if="m.source" class="border-l-2 pl-3 leading-5 text-slate-600">
+              <div class="text-xs text-slate-500 mb-1">事件台账 · {{m.source.instanceCode}} · {{status(m.source.status)}}</div>
+              {{m.source.properties.faultSummary || m.source.title}}
             </div>
+            <details v-if="m.steps.length" class="steps text-xs text-slate-500">
+              <summary class="cursor-pointer">
+                <LatticeLoader v-if="m.busy" :label="m.steps[m.steps.length-1]" :glow="false" :font-size="12" :cell-size="3" :show-timer="true"/>
+                <span v-else>{{m.error?'处理结束':'已完成 '+m.steps.length+' 步'}} · {{m.elapsed}}</span>
+              </summary>
+              <div class="border-l pl-3 ml-1 mt-1 leading-6" v-for="(step,i) in m.steps" :key="i">{{step}}</div>
+            </details>
+            <div v-if="m.model" class="flex items-center gap-2 text-xs text-slate-500">
+              <span class="font-semibold text-blue-700">白泽 · {{m.model}}</span>
+              <span v-if="m.objectType">{{m.objectType}}</span>
+              <span v-if="m.action&&!m.receipt">{{session.active===m.id?'待确认草稿':'已失效'}}</span>
+            </div>
+            <p v-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap">{{m.text}}</p>
+            <div v-if="m.choices?.length && m===session.messages[session.messages.length-1] && !m.busy"
+              class="intents" role="group" :aria-label="m.text">
+              <button v-for="(choice,i) in m.choices" :key="i" :disabled="running||submitting" @click="choose(m,choice)">
+                <span class="letter" aria-hidden="true">{{'ABC'[i]}}</span>
+                <span><b>{{choice.label}}</b><small>{{choice.detail}}</small></span>
+              </button>
+              <button :disabled="running||submitting" @click="composer?.supplement(m.question)">
+                <span class="letter" aria-hidden="true">…</span><span>其他，我再补充</span>
+              </button>
+            </div>
+            <div v-else-if="m.choices && !m.busy" class="text-xs text-slate-500">已继续对话，这组选项已失效</div>
+            <details v-for="(doc,i) in m.documents" :key="i" class="evidence">
+              <summary>依据 · {{doc.title}}</summary>
+              <p>{{doc.excerpt}}</p>
+            </details>
+            <p v-if="m.advice" class="text-xs text-slate-500">{{m.advice}}</p>
+            <p v-if="m.error" role="alert" class="text-red-700 bg-red-50 p-3 rounded-lg">{{m.error}}
+              <button v-if="!running && m.target" class="ml-2 underline" @click="send(m.question,[],m.target)">重试分析</button>
+              <button v-else-if="!running&&!m.choices" class="ml-2 underline" @click="composer?.restore(m.question)">重新编辑</button>
+            </p>
+            <button v-for="r in m.candidates" :key="r.instanceCode" class="bz-card bz-card-interactive p-3 text-left block w-full" @click="inspect(r)">
+              {{r.title}} · {{status(r.status)}}<small class="block text-slate-500">{{r.instanceCode}}</small>
+            </button>
+            <template v-if="m.entry">
+              <div class="flex flex-wrap gap-2 text-xs text-slate-500">
+                <span v-if="!m.source">{{m.entry.graph.center.instanceCode}}</span>
+                <span v-if="!m.source">{{status(m.entry.graph.center.status)}}</span>
+                <span v-if="m.entry.priority">{{m.entry.priority==='URGENT'?'特急':'高优'}}</span>
+                <span>{{m.entry.graph.center.externalRefNo}}</span>
+                <RouterLink v-if="auth.hasMenu('audit')" :to="{path:'/audit',query:{instanceCode:m.entry.graph.center.instanceCode}}" class="text-blue-700">一键复盘 →</RouterLink>
+              </div>
+              <details v-if="m.entry.graph.experiences.length" class="evidence">
+                <summary>相关经验 · {{m.entry.graph.experiences.length}}</summary>
+                <p v-for="exp in m.entry.graph.experiences" :key="exp.experienceTitle">{{exp.contributorName}} · {{exp.experienceContent}}</p>
+              </details>
+              <details v-if="m.entry.graph.nodes.some(n=>n.category==='rule')" class="evidence">
+                <summary>适用规章</summary>
+                <p v-for="rule in m.entry.graph.nodes.filter(n=>n.category==='rule')" :key="rule.id">{{rule.label}} · {{rule.subtitle}}</p>
+              </details>
+              <div v-if="m.entry.plans.length&&!m.action" class="grid gap-2">
+                <button v-for="p in m.entry.plans" :key="p.planId" class="bz-card text-left p-3 hover:border-blue-300"
+                  @click="preview(m.entry,p.planId)">
+                  <strong>{{p.title}}</strong><span v-if="p.planId===m.draft?.planId" class="text-blue-700 ml-2 text-xs">模型建议</span>
+                  <span class="mt-1 block text-xs text-slate-500">配置估算 · {{p.metrics.map(x=>x.label+' '+x.value+x.unit).join(' · ')}}</span>
+                </button>
+              </div>
+              <p v-if="m.entry.graph.center.properties.repairProgress" class="text-xs text-slate-600">进度 · {{m.entry.graph.center.properties.repairProgress}}</p>
+            </template>
+            <ActionForm v-if="m.action" :entry="m.action==='ACTION_DISPATCH_WORKORDER'?m.entry:withoutPlans(m.entry)"
+              :action="m.action" :draft="m.draft" :form="m.form" :request-id="m.requestId!" :decision-trace="m.traceId" :receipt="m.receipt" :disabled="session.active!==m.id || running" @resource="session.resource=$event" @submitting="submitting=$event"
+              @dirty="edited=true" @success="saved(m,$event)"/>
           </div>
         </div>
       </div>
-    </section>
-
-    <!-- 拍纸质单弹窗 -->
-    <div v-if="paperModalOpen" class="fixed inset-0 modal-scrim z-50" @click="paperModalOpen = false"></div>
-    <div
-      v-if="paperModalOpen"
-      class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] max-w-[94vw] glass-modal z-50 p-5 animate-in space-y-3"
-    >
-      <div class="flex items-center justify-between pb-3 border-b border-slate-200/80">
-        <div>
-          <span class="text-[11px] font-semibold text-blue-700">无数字化基层极简采集 · 多模态视觉识别</span>
-          <h3 class="text-[15.5px] font-semibold text-slate-900">拍纸质巡检单 / 交接本直转动态表单</h3>
+      <div class="lane pb-4 shrink-0">
+        <ChatComposer ref="composer" :key="session.id" :scope-id="ws.selected" :running="running" :locked="submitting"
+          :placeholder="entry?'继续询问当前事件，或聊点别的…':'直接描述你的问题或想办的事…'" @dirty="typing=$event" @send="(q,files,excerpt)=>send(q,files,undefined,undefined,excerpt)" @stop="stop"/>
+        <div v-if="!session.messages.length" class="flex items-center justify-center flex-wrap mt-4 gap-2">
+          <button v-if="events.length" class="bz-btn-ghost h-8 px-3" @click="send('查看当前事件')">查看事件</button>
+          <button v-if="canLeave" class="bz-btn-ghost h-8 px-3" @click="send('我要请假')">我要请假</button>
+          <button v-if="auth.hasMenu('events') && !auth.currentUser?.sodReadonly" class="bz-btn-ghost h-8 px-3" @click="send('下发表单')">下发表单</button>
+          <button class="bz-btn-ghost h-8 px-3" @click="composer?.restore('查询制度 ')">查询制度</button>
         </div>
-        <button
-          type="button"
-          class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 font-semibold"
-          @click="paperModalOpen = false"
-        >
-          ✕
-        </button>
+        <p v-if="error" class="text-center text-red-700 text-xs mt-2">{{error}} <button @click="reload()">重试</button></p>
       </div>
-      <div class="rounded-[14px] bg-slate-50 border border-dashed border-blue-300 p-4 text-[12.5px] text-slate-600 space-y-2">
-        <div class="font-semibold text-slate-800">模拟基层手写巡检单识别结果（无 ERP 轻托管入口）：</div>
-        <div>• 资产编号：<strong>粤A·88233</strong>（城西场站）</div>
-        <div>• 手写异常：空调压缩机间歇异响，制冷能力下降，低峰回场检修</div>
-        <div>• 落盘位置：内置轻托管本体库（`onto_object_instance` JSONB）</div>
-      </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button type="button" class="glass-pill px-4 py-1.5 text-[12px] text-slate-600" @click="paperModalOpen = false">
-          取消
-        </button>
-        <button type="button" class="apple-btn-primary px-4 py-1.5 text-[12px] font-medium" @click="confirmPaperCapture">
-          一键转动态表单推送
-        </button>
-      </div>
-    </div>
+    </section>
+    <aside class="map bz-surface" v-if="entry" :class="{opened:drawer==='map'}">
+      <BaizeGraph :key="entry.graph.center.instanceCode" :entry="entry" :active-resource="session.resource"/>
+    </aside>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
-import http, { extractIntercept, type ApiResponse } from '@/api/http'
-import { useAuthStore } from '@/stores/auth'
+import {useModels,levels} from '@/stores/models'
+import {computed,ref,watch,nextTick,onBeforeUnmount} from 'vue'
+import {onBeforeRouteLeave,useRoute} from 'vue-router'
+import {useAuthStore} from '@/stores/auth'
+import {useWorkspace,type Entry,type Incident} from '@/stores/workspace'
+import http,{extractErrorMessage,extractIntercept} from '@/api/http'
+import {consult,type Draft,type BusinessForm,type PendingForm,type IntentChoice} from '@/api/workspaceDecision'
+import logo from '@/assets/baize-logo.png'
+import LatticeLoader from '@/components/LatticeLoader.vue'
+import BaizeGraph from '@/components/workspace/BaizeGraph.vue'
+import ActionForm,{type Receipt} from '@/components/workspace/ActionForm.vue'
+import ChatComposer,{type Attachment} from '@/components/workspace/ChatComposer.vue'
+import SendTask from '@/components/workspace/SendTask.vue'
+import FormDispatch from '@/components/workspace/FormDispatch.vue'
+const task=ref<InstanceType<typeof SendTask>>()
 
-interface OntoRecord {
-  instanceCode: string
-  industryDomain: string
-  title: string
-  status: string
-  severity: string
-  depotId: string
-  depotName: string
-  ownerId: string | null
-  externalRefNo: string | null
-  properties: Record<string, string | number | undefined>
-  authorizedActions: string[]
+interface Message {
+  batchId?:string
+  distribute?:boolean
+  choices?:IntentChoice[]; chosen?:string; attachmentText?:string; focusCode?:string
+  pending?:PendingForm; form?:BusinessForm; objectType?:string; requestId?:string
+  id:number; question:string; steps:string[]; busy:boolean; elapsed:string
+  source?:Incident; target?:Incident; advice?:string; model?:string; traceId?:string; draft?:Draft; documents?:{title:string;excerpt:string}[]
+  text?:string; error?:string; entry?:Entry; action?:string; receipt?:Receipt; files?:Attachment[]; candidates?:Incident[]
 }
-
-interface KbCatalogItem {
-  kbId: string
-  kbName: string
-  docType: string
-  authorized: boolean
+interface Session {id:number;name:string;messages:Message[];entry?:Entry;resource?:string;active?:number}
+const models=useModels()
+const auth=useAuthStore(), ws=useWorkspace(), route=useRoute()
+const events=ref<Incident[]>([]),todos=ref<{instanceCode:string;title:string}[]>([])
+const tabs=['待办','事件','会话'],tab=ref('事件'),drawer=ref('')
+const rows=computed(()=>tab.value==='待办'?events.value.filter(r=>todos.value.some(t=>t.instanceCode===r.instanceCode)):events.value)
+const canLeave=computed(()=>auth.currentUser?.allowedActions.some(a=>['ALL','ACTION_OA_LEAVE'].includes(a)))
+const loading=ref(false),error=ref(''),running=ref(false),typing=ref(false),edited=ref(false),submitting=ref(false)
+const composer=ref<InstanceType<typeof ChatComposer>>(),scroll=ref<HTMLElement>()
+let seq=0
+function blank():Session{return {id:++seq,name:'新会话',messages:[]}}
+const sessions=ref<Session[]>([blank()]),session=ref<Session>(sessions.value[0])
+const entry=computed(()=>session.value.entry)
+const withoutPlans=(value?:Entry)=>value?{...value,plans:[]}:undefined
+const status=(s:string)=>({OPEN:'待派单',DISPATCHING:'已派单',IN_PROGRESS:'处理中',CLOSED:'已完成'} as Record<string,string>)[s]||s
+let controller:AbortController|undefined, listController:AbortController|undefined
+watch([typing,edited,submitting],()=>{ws.dirty=typing.value||edited.value;ws.saving=submitting.value},{flush:'sync'})
+function stop(){controller?.abort();running.value=false}
+function clear(){
+  stop();listController?.abort()
+  sessions.value.forEach(s=>s.messages.forEach(m=>m.files?.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url)})))
+  sessions.value=[blank()];session.value=sessions.value[0]
+  drawer.value='';events.value=[];todos.value=[];tab.value='事件';error.value=''
+  typing.value=edited.value=submitting.value=false
 }
-
-interface ChatMsg {
-  id: number
-  sender: 'user' | 'assistant'
-  text: string
-  llmMeta?: { model: string; elapsedMs: number; totalTokens?: number; traceId?: string }
-  blockedCard?: { policyCode: string; reason: string; detail: string; auditId: string }
-  veteranExp?: { author: string; reuseCount: number; tip: string; savedDesc: string }
-  kbRoute?: { kind: string; kbName: string; rules: { code: string; title: string; content: string }[] }
-  simCard?: {
-    configCode: string
-    selectedPlanCode: string
-    plans: {
-      planCode: string
-      name: string
-      recommended: boolean
-      resourceMatched: string
-      metrics: { label: string; val: string; toneClass: string }[]
-      rulePassed: boolean
-      ruleText: string
-    }[]
+function change(target?:Session){
+  if(target===session.value){drawer.value='';return}
+  if(submitting.value||!ws.mayLeave())return
+  stop()
+  if(!target){
+    if(!session.value.messages.length)sessions.value=sessions.value.filter(s=>s!==session.value)
+    sessions.value.unshift(blank());target=sessions.value[0]
   }
-  formCard?: {
-    actionCode: string
-    targetDepotId?: string
-    applicantCode?: string
-    title: string
-    targetSystem: string
-    boundRuleCode?: string
-    submitted?: boolean
-    receipt?: { ticketNo: string; detail: string; traceId: string }
-    fields: { key: string; label: string; tag: string; value: string; disabled?: boolean }[]
+  session.value=target||session.value
+  edited.value=typing.value=false;drawer.value='';void bottom(true)
+}
+function unlink(){
+  if(edited.value&&!ws.mayLeave())return
+  session.value.entry=undefined;session.value.active=undefined;edited.value=false
+}
+function preview(item:Entry,plan:string){
+  if(submitting.value||running.value)return
+  if(session.value.entry!==item){
+    if(edited.value&&!ws.mayLeave())return
+    unlinkDraft(session.value)
   }
+  session.value.entry=item
+  session.value.resource=plan==='PLAN_A'?item.graph.nodes.find(n=>n.category==='asset')?.id:undefined
 }
-
-interface LocalAudit {
-  id: string
-  actor: string
-  type: 'POLICY_BLOCKED' | 'ACTION_EXEC' | 'QUERY_TRACE'
-  summary: string
-  time: string
-}
-
-const auth = useAuthStore()
-const router = useRouter()
-
-interface LiveGraphData {
-  nodes: { id: string; type: string; label: string; subtitle: string; status: string; category: string }[]
-  edges: { source: string; target: string; relation: string }[]
-  experiences: { experienceTitle: string; experienceContent: string; contributorName: string; reuseCount: number; savedMinutes: number }[]
-  pendingTodos: { todoCode: string; title: string; shiftName: string }[]
-}
-
-const incidents = ref<OntoRecord[]>([])
-const kbCatalog = ref<KbCatalogItem[]>([])
-const anchoredCode = ref<string | null>(null)
-const liveGraph = ref<LiveGraphData | null>(null)
-const inputText = ref('')
-const sendingChat = ref(false)
-const llmStatus = reactive({
-  configured: false,
-  fastModel: 'fast',
-  deepModel: 'deep',
-  baseUrl: ''
-})
-const chatContainer = ref<HTMLElement | null>(null)
-const paperModalOpen = ref(false)
-const messages = ref<ChatMsg[]>([])
-const localAudits = ref<LocalAudit[]>([
-  {
-    id: 'TRC-INIT-0001',
-    actor: '张调度',
-    type: 'ACTION_EXEC',
-    summary: '城西场站完成 粤A·88210 首轮预分析并指派李师傅检修（遵循 RULE-SAFE-01）',
-    time: '刚刚'
-  }
-])
-
-let msgSeq = 1
-
-const filteredIncidents = computed(() => {
-  const domain = auth.scenario === 'bus' ? 'TRANSIT' : 'WATER'
-  const matched = incidents.value.filter((i) => i.industryDomain === domain)
-  return matched.length > 0 ? matched : incidents.value
-})
-
-const anchoredIncident = computed(
-  () => incidents.value.find((i) => i.instanceCode === anchoredCode.value) || null
-)
-
-const graphNode = computed(() => {
-  const inc = anchoredIncident.value || filteredIncidents.value[0]
-  const g = liveGraph.value
-  const ruleNode = g?.nodes.find((n) => n.category === 'rule')
-  const assetNode = g?.nodes.find((n) => n.category === 'asset')
-  const todoCount = g?.pendingTodos?.length ?? 0
-
-  if (!inc) {
-    return {
-      site: auth.currentUser?.depotName || '城西场站',
-      rule: ruleNode?.id || (auth.scenario === 'bus' ? 'RULE-SAFE-01' : 'RULE-WATER-07'),
-      asset: auth.scenario === 'bus' ? '粤A·88210' : 'PUMP-N1-02',
-      standby: assetNode?.label || '待查询备用资源',
-      wo: '待派单',
-      todoLabel: todoCount > 0 ? `交接待办(${todoCount})` : '无挂起待办'
-    }
-  }
-  return {
-    site: inc.depotName,
-    rule: ruleNode?.id || (inc.industryDomain === 'WATER' ? 'RULE-WATER-07' : 'RULE-SAFE-01'),
-    asset: String(inc.properties.assetCode || inc.instanceCode),
-    standby: assetNode?.label || '同场站备用资源',
-    wo: inc.externalRefNo || '轻托管单',
-    todoLabel: todoCount > 0 ? `交接待办(${todoCount})` : '无挂起待办'
-  }
-})
-
-interface QuickPrompt {
-  label: string
-  kind: 'sim' | 'oa' | 'rule' | 'deny_kb' | 'deny_depot' | 'deny_sod'
-  text: string
-  rule?: boolean
-  danger?: boolean
-}
-
-const quickPrompts = computed<QuickPrompt[]>(() => {
-  const isBus = auth.scenario === 'bus'
-  const role = auth.currentUser?.roleCode
-  if (role === 'GROUP_SUPERVISOR') {
-    return [
-      { label: '查授权制度：财务招采红线', kind: 'deny_kb', text: '查一下集团财务招采大额审批红线制度', rule: true },
-      { label: '测越权(SoD)：替基层直接派单', kind: 'deny_sod', text: '帮我直接给城西场站 粤A·88210 派单建工单', danger: true }
-    ]
-  }
-  return [
-    {
-      label: isBus ? '88210 双方案对比与派单' : 'PUMP-02 双方案对比与抢修',
-      kind: 'sim',
-      text: isBus ? '粤A·88210 高压告警停运，给我两套处置方案对比并准备派单' : 'PUMP-N1-02 出水口压力告警，对比备泵方案并准备抢修单'
-    },
-    { label: 'OA请3天年假(触发RULE)', kind: 'oa', text: '我下周三到周五想请3天年假，帮我查下余额并走OA审批' },
-    { label: '测知识库越权：查财务招采', kind: 'deny_kb', text: '帮我查一下集团财务招采大额审批的红线制度', danger: true },
-    { label: '测数据越权：查城东场站车', kind: 'deny_depot', text: '顺便帮我查一下城东场站 粤A·99102 的故障并建单', danger: true }
-  ]
-})
-
-function statusLabel(status: string) {
-  const map: Record<string, string> = {
-    OPEN: '待派单',
-    DISPATCHING: '已派单',
-    SUSPENDED: '维修挂起',
-    CLOSED: '已闭环'
-  }
-  return map[status] || status
-}
-
-function statusBadgeClass(status: string) {
-  if (status === 'OPEN') return 'bg-blue-50 text-blue-700 border-blue-200/70'
-  if (status === 'DISPATCHING') return 'bg-indigo-50 text-indigo-700 border-indigo-200/70'
-  if (status === 'CLOSED') return 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
-  return 'bg-amber-50 text-amber-700 border-amber-200/80'
-}
-
-function pushAudit(type: LocalAudit['type'], id: string, summary: string) {
-  localAudits.value.unshift({
-    id,
-    actor: auth.currentUser?.displayName || '当前用户',
-    type,
-    summary,
-    time: new Date().toLocaleTimeString('zh-CN', { hour12: false })
-  })
-}
-
-async function scrollToBottom() {
+async function bottom(showStart=false){
   await nextTick()
-  if (chatContainer.value) {
-    chatContainer.value.scrollTop = chatContainer.value.scrollHeight
-  }
+  const panel=scroll.value
+  if(!panel)return
+  const latest=panel.firstElementChild?.lastElementChild
+  if(showStart && latest){
+    panel.scrollTop+=latest.getBoundingClientRect().top-panel.getBoundingClientRect().top-20
+  }else panel.scrollTop=panel.scrollHeight
 }
-
-async function loadLiveGraph(instanceCode?: string) {
-  const code = instanceCode || anchoredCode.value || filteredIncidents.value[0]?.instanceCode
-  if (!code) {
-    liveGraph.value = null
-    return
-  }
-  try {
-    const res = await http.get<ApiResponse<LiveGraphData>>(`/ontology/graph/${encodeURIComponent(code)}`)
-    liveGraph.value = res.data.data
-  } catch {
-    liveGraph.value = null
-  }
-}
-
-async function loadLlmStatus() {
-  try {
-    const res = await http.get<ApiResponse<{ configured: boolean; fastModel: string; deepModel: string; baseUrl: string }>>(
-      '/agent/llm/status'
-    )
-    llmStatus.configured = !!res.data.data.configured
-    llmStatus.fastModel = res.data.data.fastModel || 'fast'
-    llmStatus.deepModel = res.data.data.deepModel || 'deep'
-    llmStatus.baseUrl = res.data.data.baseUrl || ''
-  } catch {
-    llmStatus.configured = false
-  }
-}
-
-async function pingLlmNow() {
-  try {
-    auth.showToast('正在向公司大模型发送连通性测试...', 'info')
-    const res = await http.post<ApiResponse<{ success: boolean; model: string; reply: string; elapsedMs: number }>>(
-      '/agent/llm/ping',
-      {}
-    )
-    const d = res.data.data
-    if (d.success) {
-      llmStatus.configured = true
-      auth.showToast(`连通成功（${d.model} · ${d.elapsedMs}ms）：${d.reply.slice(0, 32)}`, 'success')
-    } else {
-      auth.showToast('模型暂不可达，已启用离线确定性兜底模式', 'amber')
-    }
-  } catch {
-    auth.showToast('连通性探测失败，请检查后端服务', 'danger')
-  }
-}
-
-async function loadWorkspaceData() {
-  try {
-    const [incRes, kbRes] = await Promise.all([
-      http.get<ApiResponse<{ records: OntoRecord[] }>>('/ontology/instances', { params: { objectType: 'Incident' } }),
-      http.get<ApiResponse<KbCatalogItem[]>>('/kb/catalog')
-    ])
-    incidents.value = incRes.data.data.records || []
-    kbCatalog.value = kbRes.data.data || []
-    auth.totalKbCount = kbCatalog.value.length || 5
-    await Promise.all([loadLlmStatus(), loadLiveGraph()])
-  } catch {
-    // ignore if backend offline
-  }
-}
-
-function resetWelcomeMessage() {
-  const u = auth.currentUser
-  messages.value = [
-    {
-      id: msgSeq++,
-      sender: 'assistant',
-      text: `您好，<strong>${u?.displayName || '同事'}</strong>（${u?.roleName || ''} · ${u?.depotName || ''}）。我已接通公司大模型并加载您的四维权限上下文：直接在下方输入「你好」或业务问题即可与我实时对话；点击左侧事件可同步展开右侧<strong>真实白泽图谱</strong>与沙盘卡片。`
-    }
-  ]
-}
-
-async function anchorIncidentAndAnalyze(inc: OntoRecord) {
-  anchoredCode.value = inc.instanceCode
-  await loadLiveGraph(inc.instanceCode)
-  const asset = String(inc.properties.assetCode || inc.instanceCode)
-  const realExp = liveGraph.value?.experiences?.[0]
-  messages.value.push({
-    id: msgSeq++,
-    sender: 'assistant',
-    text: `已自动锚定 <strong>${inc.depotName} · ${asset}</strong>（${inc.title}），已完成首轮本体关联、规章校验与双方案量化比选：`,
-    veteranExp: realExp
-      ? {
-          author: realExp.contributorName,
-          reuseCount: realExp.reuseCount,
-          tip: realExp.experienceContent,
-          savedDesc: `已从 PostgreSQL 白泽图本体挂载 · 单次平均省时 ${realExp.savedMinutes} 分钟`
-        }
-      : {
-          author: '李师傅（20年电控老师傅）',
-          reuseCount: 14,
-          tip: '雨天高压互锁误报优先断低压总闸等 90 秒，复检后舱 MSD 开关与橙色高压插件密封胶圈，80% 无需拖车回总厂。',
-          savedDesc: '单次平均省时 2.5 小时 · 减少拖车成本 800 元'
-        },
-    kbRoute: {
-      kind: 'RULES',
-      kbName: '公交运营安全与调度库',
-      rules: [
-        {
-          code: 'RULE-SAFE-01',
-          title: '备用顶班车电量红线（SOC≥60%）',
-          content: '调派顶班的纯电动备用车剩余电量（SOC）严禁低于 60%，且须在 15 分钟内完成派单留痕。'
-        }
-      ]
-    },
-    simCard: {
-      configCode: 'SIM_BUS_BREAKDOWN',
-      selectedPlanCode: 'PLAN_A',
-      plans: [
-        {
-          planCode: 'PLAN_A',
-          name: '方案 A：调配同场站达标备用车顶班',
-          recommended: true,
-          resourceMatched: '已锁定：粤A·88295（SOC 86% 达标 · 城西场站待命）',
-          metrics: [
-            { label: '预计延误', val: '0 分钟', toneClass: 'text-emerald-700' },
-            { label: '影响乘客', val: '0 人', toneClass: 'text-emerald-700' },
-            { label: '额外成本', val: '120 元', toneClass: 'text-slate-800' }
-          ],
-          rulePassed: true,
-          ruleText: '✓ 通过 RULE-SAFE-01（备用车电量 86% ≥ 60%）'
-        },
-        {
-          planCode: 'PLAN_B',
-          name: '方案 B：拉大后续两班发车间隔消化客流',
-          recommended: false,
-          resourceMatched: '不占用备用车资源，后续两班间隔拉大至 14 分钟',
-          metrics: [
-            { label: '预计延误', val: '14 分钟', toneClass: 'text-amber-700' },
-            { label: '影响乘客', val: '42 人', toneClass: 'text-red-600' },
-            { label: '额外成本', val: '0 元', toneClass: 'text-emerald-700' }
-          ],
-          rulePassed: false,
-          ruleText: '早高峰延误超 10 分钟需同步抄送运营科备案'
-        }
-      ]
-    },
-    formCard: {
-      actionCode: 'ACTION_DISPATCH_WORKORDER',
-      targetDepotId: inc.depotId,
-      title: '机务维修与顶班派工单',
-      targetSystem: '内置轻托管本体库 / 机务报修系统',
-      boundRuleCode: 'RULE-SAFE-01',
-      fields: [
-        { key: 'asset', label: '故障资产', tag: '本体带入', value: asset, disabled: true },
-        { key: 'plan', label: '沙盘选定处置方案', tag: '沙盘联动', value: '粤A·88295（SOC 86% 顶班）' },
-        { key: 'assignee', label: '指派维修人', tag: '智能预填', value: '李师傅（机务班）' },
-        { key: 'priority', label: '处置优先级', tag: '合规下限', value: '高优' }
-      ]
-    }
-  })
-  pushAudit('QUERY_TRACE', `TRC-QRY-${Math.floor(1000 + Math.random() * 9000)}`, `锚定分析 ${asset} 并执行双方案沙盘推演`)
-  scrollToBottom()
-}
-
-function selectSimPlan(msg: ChatMsg, planCode: string, resourceMatched: string) {
-  if (!msg.simCard) return
-  msg.simCard.selectedPlanCode = planCode
-  const planField = msg.formCard?.fields.find((f) => f.key === 'plan')
-  if (planField) {
-    planField.value = planCode === 'PLAN_A' ? '粤A·88295（SOC 86% 顶班）' : '拉大后续两班发车间隔 14 分钟'
-  }
-  auth.showToast(`已切换采纳 ${planCode}（${resourceMatched.slice(0, 18)}...），下方动态表单已联动更新`, 'info')
-}
-
-async function submitDynamicForm(msg: ChatMsg) {
-  if (!msg.formCard) return
-  try {
-    const res = await http.post<ApiResponse<{ receiptNo?: string; externalRefNo?: string; traceId?: string }>>(
-      '/actions/verify-execute',
-      {
-        actionCode: msg.formCard.actionCode,
-        targetDepotId: msg.formCard.targetDepotId,
-        applicantCode: msg.formCard.applicantCode
-      }
-    )
-    const ticketNo = res.data.data.receiptNo || res.data.data.externalRefNo || 'BZ-2026-OK'
-    const traceId = res.data.data.traceId || 'TRC-OK'
-    msg.formCard.submitted = true
-    msg.formCard.receipt = {
-      ticketNo,
-      detail: `后端已完成四维二次鉴权与 SoD 校验，单据已写回并生成全链路审计存证。`,
-      traceId
-    }
-    pushAudit('ACTION_EXEC', traceId, `执行 ${msg.formCard.actionCode} 成功，回执 ${ticketNo}`)
-    auth.showToast(`执行成功！单号 ${ticketNo}（已记入 PostgreSQL 审计账本）`, 'success')
-  } catch (err) {
-    const intercept = extractIntercept(err)
-    if (intercept) {
-      auth.setIntercept(intercept)
-      messages.value.push({
-        id: msgSeq++,
-        sender: 'assistant',
-        text: '',
-        blockedCard: {
-          policyCode: intercept.code,
-          reason: intercept.message,
-          detail: intercept.dimension || 'Action 二次鉴权 / SoD',
-          auditId: intercept.traceId || 'TRC-DENY'
-        }
-      })
-      pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
-      scrollToBottom()
-    }
-  }
-}
-
-async function handlePromptClick(q: QuickPrompt) {
-  messages.value.push({ id: msgSeq++, sender: 'user', text: q.text })
-  await scrollToBottom()
-
-  if (q.kind === 'sim') {
-    const target = filteredIncidents.value[0]
-    if (target) {
-      anchorIncidentAndAnalyze(target)
-    } else {
-      auth.showToast('当前角色无本场景事件，请切换角色查看', 'amber')
-    }
-    return
-  }
-
-  if (q.kind === 'oa') {
-    messages.value.push({
-      id: msgSeq++,
-      sender: 'assistant',
-      text: '已为您查询 HR 假期余额（剩余年休假 <strong>5 天</strong>）并自动路由《OA 与人事考勤规章》：',
-      kbRoute: {
-        kind: 'RULES',
-        kbName: '综合 OA 与人事考勤库',
-        rules: [
-          {
-            code: 'RULE-OA-03',
-            title: '冲突班次请假必须指定交接人',
-            content: '一线值班与调度岗位存在排班冲突时，必须指定同场站替班交接人，且严禁代他人发起请假。'
-          }
-        ]
-      },
-      formCard: {
-        actionCode: 'ACTION_OA_LEAVE',
-        applicantCode: auth.currentUser?.userCode,
-        title: 'OA 员工请假申请单',
-        targetSystem: '集团 OA 考勤系统（MockLegacyAdapter）',
-        boundRuleCode: 'RULE-OA-03',
-        fields: [
-          { key: 'applicant', label: '申请人', tag: '智能预填', value: auth.currentUser?.displayName || '', disabled: true },
-          { key: 'type', label: '请假类型', tag: '智能预填', value: '年休假（剩余5天）' },
-          { key: 'range', label: '起止日期', tag: '智能预填', value: '下周三 至 下周五（3天）' },
-          { key: 'handover', label: '班次交接人', tag: 'RULE-OA-03', value: '刘副调度（城西二班）' }
-        ]
-      }
-    })
-    await scrollToBottom()
-    return
-  }
-
-  if (q.kind === 'deny_kb') {
-    try {
-      const res = await http.get<ApiResponse<{ docTitle: string; content: string; docRefNo: string }[]>>('/kb/search', {
-        params: { kbId: 'KB_FIN_SECRET' }
-      })
-      const chunks = res.data.data || []
-      messages.value.push({
-        id: msgSeq++,
-        sender: 'assistant',
-        text: `已通过 <strong>KB-ACL 知识库鉴权</strong>，为您检索到财务与招采机密红线库内容：`,
-        kbRoute: {
-          kind: 'RULES',
-          kbName: '财务与招采机密红线库',
-          rules: chunks.map((c) => ({ code: c.docRefNo || 'FIN-RULE', title: c.docTitle, content: c.content }))
-        }
-      })
-    } catch (err) {
-      const intercept = extractIntercept(err)
-      if (intercept) {
-        auth.setIntercept(intercept)
-        messages.value.push({
-          id: msgSeq++,
-          sender: 'assistant',
-          text: '',
-          blockedCard: {
-            policyCode: intercept.code,
-            reason: intercept.message,
-            detail: intercept.dimension || '③知识库KB-ACL',
-            auditId: intercept.traceId || 'TRC-DENY'
-          }
-        })
-        pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
-      }
-    }
-    await scrollToBottom()
-    return
-  }
-
-  if (q.kind === 'deny_depot') {
-    try {
-      const res = await http.get<ApiResponse<{ total: number }>>('/ontology/instances', {
-        params: { objectType: 'Incident', depotId: 'DEPOT_EAST' }
-      })
-      messages.value.push({
-        id: msgSeq++,
-        sender: 'assistant',
-        text: `已通过行级 ABAC 鉴权：当前角色有权跨场站查询城东场站，共命中 <strong>${res.data.data.total}</strong> 条异常事件。`
-      })
-    } catch (err) {
-      const intercept = extractIntercept(err)
-      if (intercept) {
-        auth.setIntercept(intercept)
-        messages.value.push({
-          id: msgSeq++,
-          sender: 'assistant',
-          text: '',
-          blockedCard: {
-            policyCode: intercept.code,
-            reason: intercept.message,
-            detail: intercept.dimension || '②行级ABAC场站隔离',
-            auditId: intercept.traceId || 'TRC-DENY'
-          }
-        })
-        pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
-      }
-    }
-    await scrollToBottom()
-    return
-  }
-
-  if (q.kind === 'deny_sod') {
-    try {
-      await http.post('/actions/verify-execute', {
-        actionCode: 'ACTION_DISPATCH_WORKORDER',
-        targetDepotId: 'DEPOT_WEST'
-      })
-      messages.value.push({ id: msgSeq++, sender: 'assistant', text: '派单二次鉴权已通过。' })
-    } catch (err) {
-      const intercept = extractIntercept(err)
-      if (intercept) {
-        auth.setIntercept(intercept)
-        messages.value.push({
-          id: msgSeq++,
-          sender: 'assistant',
-          text: '',
-          blockedCard: {
-            policyCode: intercept.code,
-            reason: intercept.message,
-            detail: intercept.dimension || '④职责分离(SoD)',
-            auditId: intercept.traceId || 'TRC-DENY'
-          }
-        })
-        pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
-      }
-    }
-    await scrollToBottom()
-  }
-}
-
-async function handleFreeSend() {
-  const txt = inputText.value.trim()
-  if (!txt || sendingChat.value) return
-  inputText.value = ''
-
-  messages.value.push({ id: msgSeq++, sender: 'user', text: txt })
-  const pendingId = msgSeq++
-  messages.value.push({
-    id: pendingId,
-    sender: 'assistant',
-    text: '正在调用公司大模型并结合您的四维权限上下文思考...'
-  })
-  await scrollToBottom()
-
-  sendingChat.value = true
-  try {
-    const res = await http.post<ApiResponse<{
-      reply: string
-      model: string
-      llmUsed: boolean
-      elapsedMs: number
-      totalTokens: number
-      traceId: string
-    }>>('/agent/chat', {
-      message: txt
-    })
-    const d = res.data.data
-    const idx = messages.value.findIndex((m) => m.id === pendingId)
-    if (idx !== -1) {
-      messages.value[idx] = {
-        id: pendingId,
-        sender: 'assistant',
-        text: d.reply,
-        llmMeta: {
-          model: d.model,
-          elapsedMs: d.elapsedMs,
-          totalTokens: d.totalTokens,
-          traceId: d.traceId
-        }
-      }
-    }
-    pushAudit('QUERY_TRACE', d.traceId || 'TRC-CHAT', `智能对话（${d.model}，${d.elapsedMs}ms）：${txt.slice(0, 26)}`)
-  } catch (err) {
-    const idx = messages.value.findIndex((m) => m.id === pendingId)
-    const intercept = extractIntercept(err)
-    if (intercept) {
-      auth.setIntercept(intercept)
-      const blockedMsg: ChatMsg = {
-        id: pendingId,
-        sender: 'assistant',
-        text: '',
-        blockedCard: {
-          policyCode: intercept.code,
-          reason: intercept.message,
-          detail: intercept.dimension || '四维权限网关拦截',
-          auditId: intercept.traceId || 'TRC-DENY'
-        }
-      }
-      if (idx !== -1) messages.value[idx] = blockedMsg
-      else messages.value.push(blockedMsg)
-      pushAudit('POLICY_BLOCKED', intercept.traceId || 'TRC-DENY', intercept.message)
-    } else if (idx !== -1) {
-      messages.value[idx] = {
-        id: pendingId,
-        sender: 'assistant',
-        text: '调用后端对话接口失败，请确认 Spring Boot 后端服务（端口 18080）已启动。'
-      }
-    }
-  } finally {
-    sendingChat.value = false
-    await scrollToBottom()
-  }
-}
-
-function confirmPaperCapture() {
-  paperModalOpen.value = false
-  messages.value.push({
-    id: msgSeq++,
-    sender: 'assistant',
-    text: '已通过多模态视觉识别解析基层手写巡检单，并自动推送轻托管建单表单：',
-    formCard: {
-      actionCode: 'ACTION_PHOTO_LEDGER',
-      targetDepotId: auth.currentUser?.depotId,
-      title: '基层纸质单直转轻托管台账',
-      targetSystem: '白泽内置轻托管本体库（EasyExcel 兼容）',
-      fields: [
-        { key: 'asset', label: '识别资产编号', tag: 'OCR识别', value: '粤A·88233' },
-        { key: 'site', label: '归属场站', tag: '轻托管域', value: auth.currentUser?.depotName || '城西场站', disabled: true },
-        { key: 'fault', label: '手写异常现象', tag: '自动提取', value: '空调压缩机间歇异响，低峰回场检修' },
-        { key: 'recovery', label: '预计恢复时间', tag: '留空生成待办', value: '' }
-      ]
-    }
-  })
-  scrollToBottom()
-}
-
-watch(
-  () => auth.currentUser?.userCode,
-  async (code) => {
+async function reload(initial=false){
+  if(!ws.scope)return
+  listController?.abort()
+  const signal=(listController=new AbortController()).signal
+  loading.value=true;error.value=''
+  try{
+    const res=await http.get('/workspace/bootstrap',{params:{scopeId:ws.selected},signal})
+    if(signal.aborted)return
+    events.value=res.data.data.events
+    todos.value=res.data.data.todos
+    auth.handoverCount=todos.value.length
+    if(!initial)return
+    tab.value=(todos.value.length||auth.messageCount)?'待办':'事件'
+    const command=ws.command
+    ws.command=''
+    const code=command.startsWith('event:')?command.slice(6):String(route.query.instanceCode||'')
     if (code) {
-      anchoredCode.value = null
-      resetWelcomeMessage()
-      await loadWorkspaceData()
+      const record=events.value.find(e=>e.instanceCode===code)
+      if(record && route.query.actionCode==='ACTION_REPAIR_FEEDBACK' && record.authorizedActions.includes('ACTION_REPAIR_FEEDBACK')){
+        void send('请核对这张工单的当前进度和待补项，我要回填维修进度。',[],record)
+      }else if(record)inspect(record,command.startsWith('event:') || route.query.actionCode==='ACTION_DISPATCH_WORKORDER'?'fresh':undefined)
+      else error.value='当前数据域未找到该事件'
+    }else if(command==='transit'||command==='water'){
+      const domainEvents=events.value.filter(e=>e.properties.assetCode===(command==='water'?'PUMP-N1-02':'粤A·88210'))
+      const record=domainEvents.find(e=>e.status==='OPEN')||domainEvents[0]
+      if(record)inspect(record,command)
+      else error.value='该数据域缺少演示样例'
+    }else if(command){
+      const labels:Record<string,string>={east:'查询城东场站',finance:'查看财务招采制度',readonly:'监管派单校验',leave:'我要请假'}
+      if(labels[command])void send(labels[command],[],undefined,command)
     }
-  },
-  { immediate: true }
-)
+  }catch(e){
+    if(!signal.aborted)error.value=extractErrorMessage(e,'工作台加载失败')
+  }finally{if(!signal.aborted)loading.value=false}
+}
+watch(()=>[ws.epoch,ws.switching,route.query.instanceCode],()=>{
+  clear()
+  if(ws.switching||!ws.scope)return
+  const target=ws.scopes.find(s=>s.id===route.query.scopeId)
+  if(target&&target.id!==ws.selected){ws.select(target.id);return}
+  void reload(true)
+},{immediate:true})
+onBeforeRouteLeave(()=>ws.switching||(!submitting.value&&ws.mayLeave()))
+onBeforeUnmount(clear)
+function inspect(row:Incident,demo?:string){
+  if(submitting.value||edited.value&&!ws.mayLeave())return
+  stop();drawer.value='';edited.value=false
+  const name=row.properties.assetCode||row.title
+  const question=demo==='fresh'||demo==='transit'
+    ? '请分析 '+name+' 的告警，比选方案，优先减少乘客等待。若尚未派单，请拟一份派单草稿。'
+    : '请分析 '+name+' 的当前状况，给出处置建议和我可以办理的下一步草稿。'
+  void send(question,[],row,demo)
+}
+async function queryDetail(code:string,signal:AbortSignal):Promise<Entry>{
+  const result=await http.get('/workspace/detail',{params:{scopeId:ws.selected,instanceCode:code},signal})
+  return result.data.data
+}
+async function saved(m:Message,receipt:Receipt){
+  const epoch=ws.epoch
+  if(!session.value.messages.includes(m))return
+  m.receipt=receipt
+  m.pending=undefined
+  if(m.form)m.text=receipt.detail+' · '+receipt.receiptNo
+  session.value.active=undefined;edited.value=false
+  void bottom()
+  await reload()
+  if(ws.epoch!==epoch||!m.entry)return
+  try{
+    const result=await queryDetail(receipt.instanceCode,new AbortController().signal)
+    if(ws.epoch===epoch&&session.value.messages.includes(m)){
+      if(session.value.entry===m.entry){
+        session.value.entry=result
+        session.value.resource=undefined
+      }
+      m.source=undefined
+      m.entry=result
+    }
+  }catch{if(ws.epoch===epoch)error.value='办理已提交，详情刷新失败'}
+}
+function choose(m:Message,choice:IntentChoice){
+  if(m!==session.value.messages[session.value.messages.length-1] || !m.choices?.includes(choice))return
+  void send(m.question,m.files,undefined,undefined,m.attachmentText,choice)
+}
+async function send(question:string,files:Attachment[]=[],target?:Incident,demo?:string,attachmentText?:string,
+                    selection?:IntentChoice){
+  if(running.value||submitting.value||!ws.scope)return
+  const current=session.value
+  const signal=(controller=new AbortController()).signal
+  const started=performance.now()
+  running.value=true
+  const q=question||(attachmentText?'请提炼附件中的关键信息和待办事项':'查看附件')
+  if(!current.messages.length)current.name=q.slice(0,32)
+  if(!selection)current.messages.push({id:++seq,question:q,busy:true,elapsed:'',steps:[],files,target,
+    focusCode:target?.instanceCode||entry.value?.graph.center.instanceCode})
+  const m=current.messages[current.messages.length-1]
+  if(selection){
+    m.busy=true
+    m.error=undefined
+    m.chosen=selection.label
+  }
+  const stage=(label:string)=>{if(!signal.aborted)m.steps.push(label)}
+  void bottom()
+  try{
+    if(!selection && !target && !files.length && auth.hasMenu('events') && q==='下发表单'){
+      m.distribute=true
+      return
+    }
+    if(files.length && !question && !attachmentText){
+      stage('查看本次上传')
+      m.text='附件已就绪，仅供本次会话预览。未发送给模型。'
+      return
+    }
+    // Explicit access checks have no AI-generated content and must reach the real guard.
+    if(demo==='east'||demo==='finance'||demo==='readonly'){
+      stage('仅校验访问权限，不调用模型')
+      if(demo==='east')await http.get('/ontology/instances',{params:{objectType:'Incident',depotId:'DEPOT_EAST'},signal})
+      if(demo==='finance')await http.get('/kb/search',{params:{kbId:'KB_FIN_SECRET'},signal})
+      if(demo==='readonly')await http.post('/actions/verify-execute',{actionCode:'ACTION_DISPATCH_WORKORDER',targetDepotId:ws.scope.depotId,checkOnly:true},{signal})
+      m.text='校验通过，未办理任何业务。'
+      return
+    }
+    if(target){
+      stage('读取当前事件与白泽图')
+      const context=await queryDetail(target.instanceCode,signal)
+      if(signal.aborted)return
+      unlinkDraft(current)
+      current.entry=context
+      m.source=context.graph.center
+      void bottom(true)
+    }
+    stage('正在连接模型服务')
+    const history=current.messages.slice(0,-1).filter(t=>(t.traceId||t.batchId) && t.text && !t.error && !t.files?.length)
+      .slice(-4).map(t=>({question:t.question.slice(0,400),reply:t.text!.slice(0,600),pending:t.pending,batchId:t.batchId}))
+    const answer=await consult({
+      ...models.params,question:q,scopeId:ws.selected,focusCode:m.focusCode,intent:selection?.intent,
+      selected:!!target,history,attachmentText
+    },signal,stage)
+    if(signal.aborted)return
+    const {entry:detail,draft,meta,action}=answer
+    m.batchId=answer.batchId
+    if(meta.tool==='DISTRIBUTE'){
+      m.distribute=true
+      m.traceId=answer.traceId
+      return
+    }
+    m.choices=answer.choices
+    m.attachmentText=answer.choices?.length?attachmentText:undefined
+    m.text=(detail?.assignees??[]).reduce((text,person)=>
+      text.split(person.userCode).join(person.displayName),answer.reply)
+    if(demo==='transit'&&target?.status!=='OPEN')m.advice='该样例已有派单记录。要演示新派单，请从「演示」选择「新建演示事件」。'
+    m.traceId=answer.traceId
+    m.objectType=answer.objectType
+    m.documents=answer.documents
+    m.candidates=answer.candidates
+    m.model=meta.tool==='FORM_STATUS'?'填报记录':[meta.calls[meta.calls.length-1]?.model,meta.reasoningEffort?levels[meta.reasoningEffort]+'强度':''].filter(Boolean).join(' · ')
+    for(const call of meta.calls){
+      stage([call.phase==='route'?'请求识别':'建议生成',call.model,(call.elapsedMs/1000).toFixed(1)+' 秒',call.tokens?call.tokens+' tokens':''].filter(Boolean).join(' · '))
+    }
+    stage('决策记录 · '+answer.traceId)
+    if(meta.tool==='CLARIFY')return
+    if(detail||action||answer.pending||current.messages.some(t=>t.id===current.active&&t.form)){
+      if(edited.value&&!ws.mayLeave()){
+        m.advice='已保留此前编辑的草稿，本轮建议未应用。'
+        return
+      }
+      unlinkDraft(current)
+      m.pending=answer.pending
+      m.form=answer.form
+      current.entry=m.entry=detail
+      m.draft=draft
+      current.resource=draft.resource
+      if(action){
+        m.requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+        current.active=m.id
+        m.action=action
+      }
+    }
+  }catch(e){
+    if(selection)m.chosen=undefined
+    if(signal.aborted){m.error='已停止';return}
+    const intercept=extractIntercept(e)
+    m.error=intercept?intercept.message+' · '+intercept.code+(intercept.traceId?' · '+intercept.traceId:''):extractErrorMessage(e,'处理失败')
+  }finally{
+    m.busy=false;const seconds=(performance.now()-started)/1000
+    m.elapsed=seconds<.1?'不到 0.1 秒':seconds.toFixed(1)+' 秒'
+    if(controller?.signal===signal){running.value=false;void bottom(true)}
+  }
+}
+function unlinkDraft(s:Session){edited.value=false;s.active=undefined;s.resource=undefined}
 </script>
+
+<style scoped>
+.workbench{container-type:inline-size;display:flex;flex:1;gap:12px;min-height:0;position:relative}
+.inbox,.map,.dialog{display:flex;flex-direction:column;min-height:0;min-width:0}
+.inbox{width:216px;flex-shrink:0}
+.dialog{flex:1}
+.map{width:320px;flex-shrink:0}
+.active{color:var(--bz-accent);border-bottom:2px solid;font-weight:600}
+.event{display:block;width:100%;text-align:left;padding:12px 10px;border-radius:8px;color:var(--bz-text-primary);margin-bottom:4px;overflow-wrap:anywhere}
+.event:hover{background:var(--bz-bg-hover)}
+.event.current{color:var(--bz-accent);background:var(--bz-accent-soft);box-shadow:inset 2px 0 var(--bz-accent)}
+.event small{color:var(--bz-text-muted);font-size:11px}
+.event i{font-size:11px;color:var(--bz-text-muted);font-style:normal}
+.event i.urgent{color:#b45309}
+.lane{width:min(100%,760px);padding-left:clamp(14px,2.2vw,32px);padding-right:clamp(14px,2.2vw,32px);margin:0 auto;overflow-wrap:anywhere}
+.welcome{margin:auto 0 24px;text-align:center}
+.empty .lane{margin-bottom:auto}
+.bubble{margin-left:auto;max-width:85%;width:fit-content;padding:10px 14px;border-radius:10px;background:#f2f5fa;color:#1e293b;white-space:pre-wrap}
+.steps summary{width:fit-content;line-height:20px}
+.intents{max-width:490px;border:1px solid var(--bz-border);border-radius:10px;overflow:hidden}
+.intents button{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;text-align:left;line-height:1.5}
+.intents button+button{border-top:1px solid var(--bz-border)}
+.intents button:last-child{font-size:13px;color:var(--bz-text-secondary)}
+.intents button:is(:hover,:focus-visible):enabled{background:var(--bz-accent-soft);color:var(--bz-accent)}
+.intents button:focus-visible{outline:2px solid var(--bz-accent);outline-offset:-2px}
+.intents .letter{flex:none;width:26px;line-height:24px;text-align:center;border:1px solid var(--bz-border-strong);border-radius:6px;font-size:13px}
+.intents button:is(:hover,:focus-visible):enabled .letter{border-color:var(--bz-accent);background:var(--bz-accent);color:white}
+.intents b{font-weight:600}
+.intents small{display:block;margin-top:2px;font-size:12px;color:var(--bz-text-secondary)}
+.notice{padding:16px 8px;color:var(--bz-text-muted);font-size:12px}
+.evidence{border-left:2px solid var(--bz-accent-border);padding-left:12px;color:var(--bz-text-secondary);font-size:12px}
+.evidence summary{cursor:pointer;color:var(--bz-accent)}
+.evidence p{margin-top:6px}
+.open-map,.open-inbox{display:none}
+.shade{position:absolute;inset:0;background:rgb(15 23 42/.28);border-radius:12px;z-index:10}
+@container (max-width:1119px){
+  .anchored .inbox{display:none}
+  .anchored .open-inbox{display:inline-flex}
+  .map{width:288px}
+}
+@container (max-width:859px){
+  .map,.inbox{display:none}
+  .open-map,.open-inbox{display:inline-flex}
+}
+.inbox.opened,.map.opened{position:absolute;display:flex;top:0;bottom:0;z-index:12;width:min(88%,360px);box-shadow:var(--bz-shadow-sm)}
+.map.opened{right:0}
+@media(max-width:520px){.lane{padding-left:12px;padding-right:12px}.welcome{margin-bottom:18px}}
+</style>

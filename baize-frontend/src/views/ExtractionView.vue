@@ -77,57 +77,12 @@
                 {{ d.domainName }}
               </option>
             </select>
-            <div class="bz-segmented shrink-0" role="group" aria-label="切换大模型">
-              <!-- DeepSeek (deep) -->
-              <button
-                type="button"
-                class="bz-seg-btn h-6 w-7 flex items-center justify-center"
-                :class="{ active: selectedModel === 'deep' }"
-                title="DeepSeek（深度推理模型）"
-                aria-label="DeepSeek"
-                @click="selectedModel = 'deep'"
-              >
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M21.2 9.4c-.9-.4-2-.1-2.8.4-.5-2.6-2.8-4.7-6.1-4.8-3.8-.1-7.2 2.4-8.3 5.8-.5 1.5-.5 3.1.1 4.4.9 2.1 3.1 3.7 6.3 3.8 3.6.1 6.7-1.6 7.8-4.5.2-.5.4-1.1.4-1.6.9-.1 1.9-.6 2.5-1.4.4-.5.6-1.3.1-2.1zm-11.9 3.1c-.6 0-1.1-.5-1.1-1.1s.5-1.1 1.1-1.1 1.1.5 1.1 1.1-.5 1.1-1.1 1.1zm4.6 3.5c-1.8.2-3.5-.3-4.6-1.2-.3-.2-.3-.7 0-.9.3-.2.7-.2 1 0 .8.6 2.1 1 3.5.8.4 0 .7.2.8.6 0 .4-.3.7-.7.7z"
-                    :fill="selectedModel === 'deep' ? '#4D6BFE' : '#64748B'"
-                  />
-                  <path
-                    d="M11.6 3.4c.5-.6 1.4-.9 2.2-.8-.3.7-.9 1.3-1.7 1.5-.3.1-.7-.3-.5-.7z"
-                    :fill="selectedModel === 'deep' ? '#4D6BFE' : '#64748B'"
-                  />
-                </svg>
-              </button>
-              <!-- GLM / 智谱 (fast) -->
-              <button
-                type="button"
-                class="bz-seg-btn h-6 w-7 flex items-center justify-center"
-                :class="{ active: selectedModel === 'fast' }"
-                title="GLM 智谱（快速萃取模型）"
-                aria-label="GLM"
-                @click="selectedModel = 'fast'"
-              >
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect
-                    x="2.5"
-                    y="2.5"
-                    width="19"
-                    height="19"
-                    rx="5"
-                    :fill="selectedModel === 'fast' ? '#2D5CF6' : '#64748B'"
-                  />
-                  <path
-                    d="M7.5 8.2h9l-7.2 7.6h7.2"
-                    stroke="#FFFFFF"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                  <circle cx="16.8" cy="15.8" r="1.15" fill="#93C5FD" />
-                </svg>
-              </button>
-            </div>
           </div>
+        </div>
+
+        <div class="flex justify-between items-center px-4 pt-2">
+          <span class="text-xs text-slate-500">萃取模型</span>
+          <ModelPicker :disabled="extracting"/>
         </div>
 
         <!-- Scrollable Intake Body -->
@@ -344,7 +299,7 @@
             <span>
               {{
                 extracting
-                  ? `${modelDisplayName(selectedModel)} 萃取中 · ${extractElapsedSec}s`
+                  ? `${models.label} 萃取中 · ${extractElapsedSec}s`
                   : '调用大模型萃取'
               }}
             </span>
@@ -362,11 +317,11 @@
               <div class="flex items-center gap-2 min-w-0">
                 <span class="w-2 h-2 rounded-full bg-blue-600 animate-pulse shrink-0"></span>
                 <span class="text-[14px] font-semibold text-slate-900 truncate">
-                  {{ streamStageLabel || `${modelDisplayName(selectedModel)} 正在萃取` }}
+                  {{ streamStageLabel || `${models.label} 正在萃取` }}
                 </span>
               </div>
               <div class="flex items-center gap-2 shrink-0">
-                <span class="bz-tag tabular">{{ modelDisplayName(selectedModel) }} · {{ extractElapsedSec }}s</span>
+                <span class="bz-tag tabular">{{ models.label }} · {{ extractElapsedSec }}s</span>
                 <button
                   type="button"
                   class="bz-btn-ghost h-7 px-2 text-[11.5px] text-slate-500"
@@ -406,52 +361,158 @@
             </div>
           </div>
 
-          <!-- Live Thinking Process + JSON Output Body -->
-          <div class="p-4 flex-1 min-h-0 overflow-y-auto space-y-3 bg-slate-50/40">
-            <!-- Reasoning / Thinking Card -->
+          <!-- Live Thinking Process + JSON Output Body (Antigravity / Codex-style Collapsible) -->
+          <div class="p-4 flex-1 min-h-0 overflow-y-auto space-y-2.5 bg-slate-50/40">
+            <!-- Collapsible Reasoning / Thinking Card -->
             <div class="bz-card overflow-hidden">
-              <div class="px-3.5 py-2 border-b border-slate-100 bg-white flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                class="w-full px-3.5 py-2.5 bg-white hover:bg-slate-50/80 transition flex items-center justify-between gap-3 text-left"
+                @click="liveReasoningExpanded = !liveReasoningExpanded"
+              >
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                  <LatticeLoader
+                    :status="thinkingLoaderStatus"
+                    :label="streamStage === 'PREPARE' ? '连接推理流' : '模型思考中'"
+                    done-label="已完成思考"
+                    error-label="思考中断"
+                    pattern="orbit"
+                    :grid="3"
+                    shape="round"
+                    color="#1d4ed8"
+                    done-color="#10b981"
+                    error-color="#ef4444"
+                    :cell-size="5"
+                    :gap="2"
+                    :font-size="12.5"
+                    :step="90"
+                    :idle-opacity="0.18"
+                    :glow="true"
+                    glow-color="rgba(29, 78, 216, 0.3)"
+                    :show-timer="true"
+                    class-name="text-slate-900 shrink-0"
+                  />
                   <span
-                    class="w-1.5 h-1.5 rounded-full shrink-0"
-                    :class="streamStage === 'THINKING' ? 'bg-blue-600 animate-pulse' : 'bg-emerald-500'"
-                  ></span>
-                  <span class="text-[12.5px] font-semibold text-slate-900">思考过程</span>
+                    v-if="!liveReasoningExpanded && liveThought.latestLine"
+                    class="text-[11.5px] text-slate-500 truncate min-w-0 flex-1"
+                    :title="liveThought.latestLine"
+                  >
+                    · {{ liveThought.latestLine }}
+                  </span>
                 </div>
-                <span class="text-[11px] text-slate-400 tabular">
-                  {{ streamReasoning.length > 0 ? `${streamReasoning.length} 字` : '等待模型返回推理流...' }}
+
+                <div class="flex items-center gap-2 shrink-0 text-[11px] text-slate-400">
+                  <span v-if="liveThought.highlights.length > 0" class="tabular">
+                    {{ liveThought.highlights.length }} 条要点
+                  </span>
+                  <span v-else-if="streamReasoning.length > 0" class="tabular">
+                    {{ streamReasoning.length }} 字
+                  </span>
+                  <span class="inline-flex items-center gap-0.5 text-slate-500 font-medium">
+                    <span>{{ liveReasoningExpanded ? '收起' : '展开' }}</span>
+                    <svg
+                      class="w-3.5 h-3.5 transition-transform duration-150"
+                      :class="liveReasoningExpanded ? 'rotate-180' : ''"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </span>
+                </div>
+              </button>
+
+              <!-- Slim 1~2 Line Live Peek while THINKING (when collapsed) -->
+              <div
+                v-if="!liveReasoningExpanded && (streamStage === 'PREPARE' || streamStage === 'THINKING')"
+                class="px-3.5 py-2 border-t border-slate-100 bg-slate-50/70 text-[11.5px] text-slate-600 flex items-center justify-between gap-2"
+              >
+                <div class="truncate min-w-0 flex-1">
+                  <template v-if="liveThought.latestLine">
+                    {{ liveThought.latestLine }}
+                    <span class="inline-block w-1.5 h-3 bg-blue-600 ml-1 align-middle animate-pulse"></span>
+                  </template>
+                  <span v-else class="text-slate-400">
+                    正在连接 {{ models.label }} 并建立推理流...
+                  </span>
+                </div>
+                <span v-if="liveThought.foldedCount > 0" class="text-[10.5px] text-slate-400 shrink-0 tabular">
+                  已折叠 {{ liveThought.foldedCount }} 条冗余细节
                 </span>
               </div>
 
+              <!-- Expanded Structured Thinking Details -->
               <div
+                v-if="liveReasoningExpanded"
                 ref="reasoningBoxRef"
-                class="p-3.5 max-h-[340px] overflow-y-auto border-l-2 border-blue-600 bg-slate-50/70 text-[12px] text-slate-700 leading-relaxed whitespace-pre-wrap"
+                class="px-3.5 py-2.5 max-h-[280px] overflow-y-auto border-t border-slate-100 border-l-2 border-l-blue-600 bg-slate-50/70 space-y-2"
               >
-                <template v-if="streamReasoning">
-                  {{ streamReasoning }}<span v-if="streamStage === 'THINKING'" class="inline-block w-1.5 h-3.5 bg-blue-600 ml-0.5 align-middle animate-pulse"></span>
-                </template>
-                <div v-else class="text-slate-400 flex items-center gap-2 py-2">
-                  <svg class="w-3.5 h-3.5 animate-spin text-blue-600" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
-                  </svg>
-                  <span>正在连接 {{ modelDisplayName(selectedModel) }} 并建立推理流...</span>
+                <ul v-if="liveThought.highlights.length > 0" class="space-y-1 text-[12px] text-slate-700 leading-relaxed">
+                  <li
+                    v-for="(item, idx) in liveThought.highlights"
+                    :key="idx"
+                    class="flex items-start gap-1.5"
+                  >
+                    <span class="text-blue-600 mt-0.5 shrink-0">•</span>
+                    <span class="min-w-0 break-words">{{ item }}</span>
+                  </li>
+                </ul>
+                <div v-else-if="!streamReasoning" class="text-[12px] text-slate-400 py-1">
+                  正在连接 {{ models.label }} 并建立推理流...
+                </div>
+
+                <!-- Secondary Fold for Verbose / Raw Reasoning Text -->
+                <div v-if="streamReasoning && liveThought.hasMoreRaw" class="pt-1.5 border-t border-slate-200/70">
+                  <button
+                    type="button"
+                    class="text-[11px] text-slate-500 hover:text-blue-700 inline-flex items-center gap-1"
+                    @click="showRawLiveReasoning = !showRawLiveReasoning"
+                  >
+                    <span>
+                      {{
+                        showRawLiveReasoning
+                          ? '收起原始推理全文'
+                          : `展开被折叠的原始推理（${streamReasoning.length} 字）`
+                      }}
+                    </span>
+                  </button>
+                  <div
+                    v-if="showRawLiveReasoning"
+                    class="mt-1.5 p-2.5 rounded-md bg-white border border-slate-200 text-[11px] text-slate-500 leading-relaxed whitespace-pre-wrap max-h-44 overflow-y-auto"
+                  >
+                    {{ streamReasoning }}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <!-- Live JSON Generation Stream (appears once model emits structured JSON) -->
-            <div v-if="streamContent.length > 0" class="rounded-[10px] border border-slate-800 bg-slate-950 overflow-hidden">
-              <div class="px-3.5 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span class="text-[12px] font-medium text-slate-200">结构化 JSON 输出中</span>
+            <!-- Collapsible Live JSON Generation Strip (default collapsed like Codex tool output) -->
+            <div v-if="streamContent.length > 0" class="rounded-[10px] border border-slate-200 bg-white overflow-hidden">
+              <button
+                type="button"
+                class="w-full px-3.5 py-2 bg-slate-900 text-slate-200 hover:bg-slate-800 transition flex items-center justify-between gap-2 text-left"
+                @click="liveJsonExpanded = !liveJsonExpanded"
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    class="w-1.5 h-1.5 rounded-full shrink-0"
+                    :class="streamStage === 'GENERATING' ? 'bg-emerald-400 animate-pulse' : 'bg-emerald-500'"
+                  ></span>
+                  <span class="text-[12px] font-medium truncate">
+                    {{ streamStage === 'GENERATING' ? '正在生成五合一结构化 JSON' : '结构化 JSON 已生成' }}
+                  </span>
                 </div>
-                <span class="text-[11px] font-mono text-slate-400 tabular">{{ streamContent.length }} chars</span>
-              </div>
+                <div class="flex items-center gap-2 shrink-0 text-[11px] text-slate-400">
+                  <span class="font-mono tabular">{{ streamContent.length }} chars</span>
+                  <span>{{ liveJsonExpanded ? '收起' : '预览' }}</span>
+                </div>
+              </button>
               <pre
+                v-if="liveJsonExpanded"
                 ref="contentBoxRef"
-                class="p-3.5 max-h-[220px] overflow-y-auto font-mono text-[11.5px] text-slate-200 leading-relaxed whitespace-pre-wrap break-all m-0"
+                class="p-3.5 max-h-[220px] overflow-y-auto bg-slate-950 font-mono text-[11.5px] text-slate-200 leading-relaxed whitespace-pre-wrap break-all m-0"
               >{{ streamContent }}</pre>
             </div>
           </div>
@@ -538,33 +599,100 @@
               </div>
             </div>
 
-            <!-- Concise 1-line Summary + Collapsible Reasoning Process -->
+            <!-- Fallback Warning Banner (only shown if LLM failed / degraded) -->
+            <div
+              v-if="activeExtractMeta && !activeExtractMeta.llmUsed && activeExtractMeta.llmError"
+              class="mb-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800 flex items-start gap-2"
+            >
+              <span class="font-semibold shrink-0">降级提示：</span>
+              <span class="min-w-0 break-words">{{ activeExtractMeta.llmError }}</span>
+            </div>
+
+            <!-- Concise 1-line Summary + Antigravity/Codex-style Collapsible Reasoning -->
             <div v-if="draftSummary || draftReasoningText" class="pb-2 space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <div
-                  v-if="draftSummary"
-                  class="text-[12px] text-slate-500 truncate min-w-0 flex-1"
-                  :title="draftSummary"
-                >
-                  {{ draftSummary }}
-                </div>
-                <span v-else class="flex-1"></span>
-                <button
-                  v-if="draftReasoningText"
-                  type="button"
-                  class="bz-btn-ghost h-6 px-2 text-[11.5px] text-blue-700 hover:bg-blue-50 shrink-0"
-                  @click="showDraftReasoning = !showDraftReasoning"
-                >
-                  <span>{{ showDraftReasoning ? '收起思考过程' : '查看思考过程' }}</span>
-                  <span class="text-[10.5px] text-slate-400 tabular">({{ draftReasoningText.length }}字)</span>
-                </button>
+              <div
+                v-if="draftSummary"
+                class="text-[12px] text-slate-500 truncate"
+                :title="draftSummary"
+              >
+                {{ draftSummary }}
               </div>
 
               <div
-                v-if="showDraftReasoning && draftReasoningText"
-                class="rounded-lg border border-slate-200 border-l-2 border-l-blue-600 bg-slate-50/80 px-3 py-2.5 max-h-48 overflow-y-auto text-[11.5px] text-slate-600 leading-relaxed whitespace-pre-wrap"
+                v-if="draftReasoningText"
+                class="rounded-lg border border-slate-200/90 bg-slate-50/70 overflow-hidden"
               >
-                {{ draftReasoningText }}
+                <button
+                  type="button"
+                  class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition"
+                  @click="showDraftReasoning = !showDraftReasoning"
+                >
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                    <span class="text-[11.5px] font-medium text-slate-700 shrink-0">思考过程</span>
+                    <span
+                      v-if="!showDraftReasoning && draftThought.latestLine"
+                      class="text-[11px] text-slate-500 truncate min-w-0 flex-1"
+                      :title="draftThought.latestLine"
+                    >
+                      · {{ draftThought.latestLine }}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0 text-[11px] text-slate-400">
+                    <span v-if="draftThought.highlights.length > 0" class="tabular">
+                      {{ draftThought.highlights.length }} 条要点
+                    </span>
+                    <span class="inline-flex items-center gap-0.5 text-slate-500 font-medium">
+                      <span>{{ showDraftReasoning ? '收起' : '展开' }}</span>
+                      <svg
+                        class="w-3.5 h-3.5 transition-transform duration-150"
+                        :class="showDraftReasoning ? 'rotate-180' : ''"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </span>
+                  </div>
+                </button>
+
+                <div
+                  v-if="showDraftReasoning"
+                  class="px-3 py-2.5 border-t border-slate-200/80 border-l-2 border-l-blue-600 bg-white/80 max-h-56 overflow-y-auto space-y-2"
+                >
+                  <ul v-if="draftThought.highlights.length > 0" class="space-y-1 text-[11.5px] text-slate-700 leading-relaxed">
+                    <li
+                      v-for="(item, idx) in draftThought.highlights"
+                      :key="idx"
+                      class="flex items-start gap-1.5"
+                    >
+                      <span class="text-blue-600 mt-0.5 shrink-0">•</span>
+                      <span class="min-w-0 break-words">{{ item }}</span>
+                    </li>
+                  </ul>
+
+                  <div v-if="draftThought.hasMoreRaw" class="pt-1.5 border-t border-slate-100">
+                    <button
+                      type="button"
+                      class="text-[11px] text-slate-500 hover:text-blue-700"
+                      @click="showRawDraftReasoning = !showRawDraftReasoning"
+                    >
+                      {{
+                        showRawDraftReasoning
+                          ? '收起原始思考全文'
+                          : `展开被折叠的原始思考（${draftReasoningText.length} 字）`
+                      }}
+                    </button>
+                    <div
+                      v-if="showRawDraftReasoning"
+                      class="mt-1.5 p-2 rounded bg-slate-50 border border-slate-200 text-[11px] text-slate-500 leading-relaxed whitespace-pre-wrap max-h-40 overflow-y-auto"
+                    >
+                      {{ draftReasoningText }}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -823,7 +951,12 @@
                   </div>
 
                   <div class="px-3.5 py-2.5 space-y-2 border-b border-slate-100 bg-slate-50/50">
-                    <div v-if="currentAction.sceneDescription" class="text-[12px] text-slate-600">
+                    <div v-if="currentAction.formSchema?.collectionOnly" class="text-[12px] text-slate-600">
+                      员工填写 {{ currentAction.formSchema.fields?.length || 0 }} 项
+                      <span v-if="currentAction.formSchema.autoFields?.includes('targetCode')"> · 系统生成批次编号</span>
+                      <span v-if="currentAction.formSchema.autoFields?.includes('surveyWeek')"> · 系统按下发时间计算周次</span>
+                    </div>
+                    <div v-else-if="currentAction.sceneDescription" class="text-[12px] text-slate-600">
                       {{ currentAction.sceneDescription }}
                     </div>
                     <div v-if="(currentAction.triggerIntents || []).length > 0" class="flex items-center gap-1.5 flex-wrap">
@@ -1264,6 +1397,8 @@
 </template>
 
 <script setup lang="ts">
+import ModelPicker from '@/components/ModelPicker.vue'
+import {useModels} from '@/stores/models'
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import http, { extractErrorMessage, extractIntercept, type ApiResponse } from '@/api/http'
@@ -1274,6 +1409,7 @@ import DialogFormPreview, {
   type SimulationPreviewInput
 } from '@/components/DialogFormPreview.vue'
 import JsonCodeViewerEditor from '@/components/JsonCodeViewerEditor.vue'
+import LatticeLoader from '@/components/LatticeLoader.vue'
 
 interface ExcelReport {
   fileName: string
@@ -1356,8 +1492,7 @@ const router = useRouter()
 const pageTab = ref<'workbench' | 'history'>('workbench')
 const viewingFromHistory = ref(false)
 
-// Selected Company LLM Model ('deep' = DeepSeek, 'fast' = GLM)
-const selectedModel = ref<'deep' | 'fast'>('deep')
+const models=useModels()
 
 // Industry Domains (live from sys_industry_domain)
 const domainOptions = computed<IndustryDomainOption[]>(() => auth.industryDomains || [])
@@ -1407,12 +1542,19 @@ const extractionStages = [
   { key: 'PERSISTING', label: '校验落库' }
 ] as const
 const streamStage = ref<'PREPARE' | 'THINKING' | 'GENERATING' | 'PERSISTING'>('PREPARE')
+const thinkingLoaderStatus = computed<'working' | 'done'>(() =>
+  streamStage.value === 'PREPARE' || streamStage.value === 'THINKING' ? 'working' : 'done'
+)
 const streamStageLabel = ref('')
 const streamReasoning = ref('')
 const streamContent = ref('')
 const reasoningBoxRef = ref<HTMLElement | null>(null)
 const contentBoxRef = ref<HTMLElement | null>(null)
+const liveReasoningExpanded = ref(false)
+const showRawLiveReasoning = ref(false)
+const liveJsonExpanded = ref(false)
 const showDraftReasoning = ref(false)
+const showRawDraftReasoning = ref(false)
 
 const savingDraft = ref(false)
 const scanningImpact = ref(false)
@@ -1493,6 +1635,91 @@ const draftReasoningText = computed(() => {
   if (full) return full
   return typeof meta?.reasoningSummary === 'string' ? meta.reasoningSummary.trim() : ''
 })
+
+interface DistilledThought {
+  highlights: string[]
+  latestLine: string
+  foldedCount: number
+  hasMoreRaw: boolean
+}
+
+function distillReasoning(raw: string): DistilledThought {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) {
+    return { highlights: [], latestLine: '', foldedCount: 0, hasMoreRaw: false }
+  }
+  // 剔除代码块与多行 JSON 片段，避免思考面板被草稿 JSON 刷屏
+  const withoutFences = trimmed.replace(/```[\s\S]*?```/g, '\n')
+  const rawLines = withoutFences
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const noisePattern = /^(\{|\}|\[|\]|"[A-Za-z0-9_]+":|Hmm\b|Wait\b|Let me\b|Actually\b|Maybe\b|Okay\b|So\b|Now\b|I'll\b|I think\b)/i
+  const cjkPattern = /[\u4e00-\u9fa5]/
+  const bulletPrefix = /^([•\-*·▪►]|\d+[.、)）])\s*/
+
+  const highlights: string[] = []
+  const seen = new Set<string>()
+  let foldedCount = 0
+
+  for (const line of rawLines) {
+    // 跳过纯 JSON 行或明显的英文犹豫/自言自语行
+    if (noisePattern.test(line)) {
+      foldedCount++
+      continue
+    }
+    const cleaned = line.replace(bulletPrefix, '').replace(/\*\*/g, '').trim()
+    if (cleaned.length < 4) {
+      foldedCount++
+      continue
+    }
+    const hasCjk = cjkPattern.test(cleaned)
+    // 如果是一大段纯英文推理（几乎不含中文），默认折叠为冗余细节
+    if (!hasCjk && cleaned.length > 24) {
+      foldedCount++
+      continue
+    }
+    // 过长单行截断为精炼要点，完整内容可在二级折叠中查看
+    const concise = cleaned.length > 110 ? `${cleaned.slice(0, 108)}…` : cleaned
+    if (seen.has(concise)) {
+      foldedCount++
+      continue
+    }
+    seen.add(concise)
+    highlights.push(concise)
+  }
+
+  // 如果原文全是非中文导致 highlights 为空，兜底保留最多 3 条非 JSON 首尾摘要
+  if (highlights.length === 0) {
+    for (const line of rawLines) {
+      if (/^[\{\}\[\]"]/.test(line)) continue
+      const cleaned = line.replace(bulletPrefix, '').replace(/\*\*/g, '').trim()
+      if (cleaned.length >= 6) {
+        highlights.push(cleaned.length > 100 ? `${cleaned.slice(0, 98)}…` : cleaned)
+        if (highlights.length >= 3) break
+      }
+    }
+  }
+
+  const maxHighlights = 8
+  const visibleHighlights = highlights.slice(0, maxHighlights)
+  if (highlights.length > maxHighlights) {
+    foldedCount += highlights.length - maxHighlights
+  }
+  const latestLine = highlights[highlights.length - 1] || ''
+  const hasMoreRaw = foldedCount > 0 || trimmed.length > visibleHighlights.join('').length + 40
+
+  return {
+    highlights: visibleHighlights,
+    latestLine,
+    foldedCount,
+    hasMoreRaw
+  }
+}
+
+const liveThought = computed<DistilledThought>(() => distillReasoning(streamReasoning.value))
+const draftThought = computed<DistilledThought>(() => distillReasoning(draftReasoningText.value))
 
 function stageState(idx: number): 'done' | 'active' | 'pending' {
   const curIdx = extractionStages.findIndex((s) => s.key === streamStage.value)
@@ -1786,8 +2013,6 @@ function hasSimPlans(d: DraftRecord): boolean {
 
 function modelDisplayName(model?: string) {
   if (!model) return '模型'
-  if (model === 'deep') return 'DeepSeek'
-  if (model === 'fast') return 'GLM'
   if (model === 'deterministic-fallback') return '兜底模板'
   return model
 }
@@ -2014,6 +2239,7 @@ function bindDraftToEditor(d: DraftRecord) {
   selectedObjectIdx.value = 0
   selectedActionIdx.value = 0
   showDraftReasoning.value = false
+  showRawDraftReasoning.value = false
   bindRuleFromPayload(d.draftPayload || {}, d.draftTitle)
   initPublishSelectionFromPayload(d.draftPayload || {})
   syncJsonTextFromActiveDraft()
@@ -2029,6 +2255,9 @@ async function runExtract() {
   streamStageLabel.value = '正在装载素材与行业域上下文'
   streamReasoning.value = ''
   streamContent.value = ''
+  liveReasoningExpanded.value = false
+  showRawLiveReasoning.value = false
+  liveJsonExpanded.value = false
   streamAbortController = new AbortController()
 
   extractTimer = setInterval(() => {
@@ -2053,7 +2282,7 @@ async function runExtract() {
       },
       body: JSON.stringify({
         industryDomain: industryDomain.value,
-        model: selectedModel.value,
+        ...models.params,
         draftTitle: customTitle.value.trim(),
         freeText: freeText.value,
         materials: uploadedMaterials.value.map((m) => ({
@@ -2121,6 +2350,14 @@ async function runExtract() {
       if (eventType === 'stage') {
         const st = String(parsed.stage || 'PREPARE') as 'PREPARE' | 'THINKING' | 'GENERATING' | 'PERSISTING'
         streamStage.value = st
+        if (parsed.retry === true) {
+          streamContent.value = ''
+          streamReasoning.value = ''
+        }
+        if (st === 'GENERATING' || st === 'PERSISTING') {
+          liveReasoningExpanded.value = false
+          showRawLiveReasoning.value = false
+        }
         if (typeof parsed.label === 'string' && parsed.label) {
           streamStageLabel.value = parsed.label
         }
@@ -2232,6 +2469,7 @@ async function saveDraftEdits(silent = false) {
       auth.showToast('草稿修改与勾选已保存', 'success')
     }
   } catch (err) {
+    if (silent) throw err
     auth.showToast(extractErrorMessage(err, '保存草稿失败'), 'danger')
   } finally {
     savingDraft.value = false

@@ -277,7 +277,8 @@ public class OntologyKernelService {
                 "ONTO_INST:" + created.getInstanceCode(),
                 String.format("%s 新建白泽图本体实例 [%s] %s", ctx.getDisplayName(), created.getInstanceCode(), title),
                 List.of(),
-                Map.of("instanceCode", created.getInstanceCode(), "objectType", objectTypeCode, "depotId", depotId)
+                Map.of("instanceCode", created.getInstanceCode(), "objectType", objectTypeCode, "depotId", depotId,
+                        "initialTitle", title, "status", created.getStatus(), "severity", created.getSeverity())
         );
         return created;
     }
@@ -332,7 +333,7 @@ public class OntologyKernelService {
 
         // 节点 3：同场站达标备用资产（真实查库）
         List<OntoObjectRecord> relatedAssets = hostedLedgerAdapter.query(
-                "Asset", Map.of("depotId", center.getDepotId()), ctx);
+                "Asset", Map.of("depotId", center.getDepotId(), "industryDomain", center.getIndustryDomain()), ctx);
         for (OntoObjectRecord asset : relatedAssets) {
             nodes.add(graphNode(asset.getInstanceCode(), "Asset",
                     strOr(asset.getProperties().get("assetCode"), asset.getInstanceCode()),
@@ -355,31 +356,38 @@ public class OntologyKernelService {
         // 节点 5：绑定的强制规章 ⚖️ RULES
         List<Map<String, Object>> rules = jdbcTemplate.query(
                 """
-                SELECT rule_code, rule_name, doc_ref_no, enforcement_level, bound_action_code
+                SELECT rule_code, rule_name, doc_ref_no, enforcement_level, bound_action_code, kb_id
                 FROM rule_definition
-                WHERE status = 'ACTIVE'
+                WHERE status = 'ACTIVE' AND industry_domain IN (?, 'GENERAL')
+                  AND (target_object_type = ? OR target_object_type IS NULL)
                 ORDER BY id ASC
                 """,
                 (rs, rowNum) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("kbId", rs.getString("kb_id"));
                     m.put("ruleCode", rs.getString("rule_code"));
                     m.put("ruleName", rs.getString("rule_name"));
                     m.put("docRefNo", rs.getString("doc_ref_no"));
                     m.put("enforcementLevel", rs.getString("enforcement_level"));
                     m.put("boundActionCode", rs.getString("bound_action_code"));
                     return m;
-                }
+                }, center.getIndustryDomain(), center.getObjectTypeCode()
         );
         for (Map<String, Object> rule : rules) {
             String rc = String.valueOf(rule.get("ruleCode"));
-            boolean relevant = ("WATER".equalsIgnoreCase(center.getIndustryDomain()) && rc.contains("WATER"))
-                    || (!"WATER".equalsIgnoreCase(center.getIndustryDomain()) && !rc.contains("WATER"));
-            if (relevant) {
+            boolean visible = ctx.hasAllScope(ctx.getAllowedKbIds()) || ctx.getAllowedKbIds().contains(rule.get("kbId"));
+            if (visible && (center.getAuthorizedActions().contains(rule.get("boundActionCode")) || ctx.isSodReadonly())) {
                 nodes.add(graphNode(rc, "Rule", rc,
                         String.valueOf(rule.get("ruleName")),
                         String.valueOf(rule.get("enforcementLevel")), "rule"));
                 edges.add(graphEdge(center.getInstanceCode(), rc, "强制合规约束"));
             }
+        }
+
+        if (center.getExternalRefNo() != null && !center.getExternalRefNo().isBlank()) {
+            String orderId = "ORDER:" + center.getExternalRefNo();
+            nodes.add(graphNode(orderId, "Order", center.getExternalRefNo(), center.getTitle(), center.getStatus(), "order"));
+            edges.add(graphEdge(center.getInstanceCode(), orderId, "关联单据"));
         }
 
         // 节点 6：交接班挂起待办
@@ -407,7 +415,7 @@ public class OntologyKernelService {
                        experience_title, experience_content, contributor_code, contributor_name,
                        reuse_count, saved_minutes
                 FROM onto_link_experience
-                WHERE source_instance_code = ? OR link_type = 'MASTER_EXPERIENCE'
+                WHERE source_instance_code = ? AND link_type = 'MASTER_EXPERIENCE'
                 ORDER BY (source_instance_code = ?) DESC, reuse_count DESC
                 LIMIT 5
                 """,
@@ -873,7 +881,7 @@ public class OntologyKernelService {
         return Map.of("deleted", true, "simCode", simCode, "traceId", traceId);
     }
 
-    private boolean isObjectTypeVisibleToContext(Map<String, Object> roleViewConfig, UserContext ctx) {
+    public static boolean isObjectTypeVisibleToContext(Map<String, Object> roleViewConfig, UserContext ctx) {
         if (roleViewConfig == null || roleViewConfig.isEmpty()) {
             return true;
         }

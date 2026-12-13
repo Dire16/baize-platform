@@ -23,7 +23,7 @@ import java.util.*;
 /**
  * 萃取工作台引擎（仅数智配置管理员可见）：
  * 1. 多模态素材上传解析（录音归档、PDF/Word/文本抽取、Excel 脏数据体检）；
- * 2. 调用公司大模型（deep / fast）生成五合一结构化 JSON 草稿（图元本体、本体关系、Action 动态表单、SpEL 合规规章、What-If 双方案沙盘）并落库；
+ * 2. 调用公司大模型（动态模型）生成五合一结构化 JSON 草稿（图元本体、本体关系、Action 动态表单、SpEL 合规规章、What-If 双方案沙盘）并落库；
  * 3. SpEL 沙箱毫秒级扫描全平台在途工单计算新规影响面；
  * 4. 单一数据库事务正式发布写入本体/关系/Action 表单/规章/沙盘/知识库/轻托管实例。
  */
@@ -98,7 +98,7 @@ public class ExtractionService {
     }
 
     /**
-     * 调用公司大模型（deep / fast，失败时兜底）将上传的录音、文档、表格与文字萃取为五合一结构化配置草稿并持久化到 extraction_draft。
+     * 调用公司大模型（动态模型，失败时兜底）将上传的录音、文档、表格与文字萃取为五合一结构化配置草稿并持久化到 extraction_draft。
      */
     @Transactional
     public Map<String, Object> extractFourInOneDraft(Map<String, Object> req, UserContext ctx) {
@@ -119,7 +119,7 @@ public class ExtractionService {
         String presetId = strOr(req.get("presetId"), "custom");
         DomainInfo domainInfo = resolveIndustryDomain(req.get("industryDomain"));
         String industryDomain = domainInfo.domainCode();
-        String preferredModel = strOr(req.get("model"), "deep");
+        String preferredModel = com.baize.agent.ModelRegistry.selection(strOr(req.get("model"),""),strOr(req.get("reasoningEffort"),""));
         String customTitle = strOr(req.get("draftTitle"), "");
 
         String freeText = strOr(req.get("freeText"), "");
@@ -149,6 +149,7 @@ public class ExtractionService {
         StringBuilder combinedPrompt = new StringBuilder();
         List<Map<String, Object>> sourceMaterialRecords = new ArrayList<>();
         StringBuilder docAccumulator = new StringBuilder();
+        StringBuilder spokenInstructions = new StringBuilder(audioText);
 
         combinedPrompt.append("目标行业域：").append(domainInfo.domainName())
                 .append(" (").append(industryDomain).append(")");
@@ -170,6 +171,7 @@ public class ExtractionService {
             String matText = strOr(mat.get("extractedText"), "");
             String transcript = strOr(mat.get("transcript"), "");
             String effectiveText = !transcript.isBlank() ? transcript : matText;
+            if ("AUDIO".equals(category)) spokenInstructions.append("\n").append(effectiveText);
 
             Map<String, Object> storedMeta = new LinkedHashMap<>();
             storedMeta.put("materialId", strOr(mat.get("materialId"), ""));
@@ -243,6 +245,16 @@ public class ExtractionService {
                 ? customTitle
                 : domainInfo.domainName() + "业务萃取草稿";
 
+        combinedPrompt.append("\n【输出约束】请全程使用简体中文简要思考（严格控制在300字以内，用3~5条简短中文要点概括核心实体、关键字段、合规红线与双方案，严禁使用英文，严禁在思考过程中试写JSON片段），随后在正文直接输出一个完整、合法的JSON对象。\n");
+
+        var requirements = FormRequirements.read(customTitle + "\n" + freeText);
+        if (requirements.count()==0 && !spokenInstructions.toString().isBlank()) {
+            requirements = FormRequirements.read(customTitle + "\n" + freeText + "\n" + spokenInstructions);
+        }
+        if (requirements.count()==0 && freeText.isBlank() && !docAccumulator.toString().isBlank()) {
+            requirements = FormRequirements.read(customTitle + "\n" + docAccumulator);
+        }
+        combinedPrompt.append(requirements.prompt());
         String systemPrompt = buildExtractionSystemPrompt(industryDomain);
         String userPrompt = combinedPrompt.toString();
 
@@ -255,34 +267,38 @@ public class ExtractionService {
             ));
             emitter.emit("stage", Map.of(
                     "stage", "THINKING",
-                    "label", ("fast".equalsIgnoreCase(preferredModel) ? "GLM" : "DeepSeek") + " 正在推理思考",
+                    "label", llmClient.resolve(preferredModel).name() + " 正在推理思考",
                     "model", preferredModel
             ));
         }
 
         long startMs = System.currentTimeMillis();
-        OpenAiCompatibleLlmClient.LlmResponse llmResp;
-        if (emitter != null) {
-            final boolean[] contentStarted = {false};
-            llmResp = llmClient.chatForExtractionStream(
-                    preferredModel,
-                    systemPrompt,
-                    userPrompt,
-                    rDelta -> emitter.emit("reasoning", Map.of("delta", rDelta)),
-                    cDelta -> {
-                        if (!contentStarted[0]) {
-                            contentStarted[0] = true;
-                            emitter.emit("stage", Map.of(
-                                    "stage", "GENERATING",
-                                    "label", "正在生成五合一结构化 JSON"
-                            ));
-                        }
-                        emitter.emit("content", Map.of("delta", cDelta));
-                    }
-            );
-        } else {
-            llmResp = llmClient.chatForExtraction(preferredModel, systemPrompt, userPrompt);
+        OpenAiCompatibleLlmClient.LlmResponse llmResp = invokeExtractionLlm(preferredModel, systemPrompt, userPrompt, emitter);
+
+        int totalTokens = llmResp.totalTokens();
+        Map<String,Object> draftPayload = null;
+        for (int attempt = 0; attempt < 2 && llmResp.success(); attempt++) {
+            try {
+                var candidate = extractValidDraftJson(llmResp);
+                if (candidate.isEmpty()) {
+                    if (!requirements.constrained()) break;
+                    throw FormRequirements.invalid("模型没有返回完整表单");
+                }
+                SurveyFields.requireRawForm(candidate.get(), requirements);
+                Map<String,Object> payload = objectMapper.convertValue(candidate.get(), new TypeReference<>() {});
+                normalizeDraftPayload(payload, presetId, industryDomain, defaultTitle, docAccumulator.toString(), requirements.constrained());
+                SurveyFields.normalize(payload,requirements,objectMapper);
+                draftPayload = payload;
+                break;
+            } catch (BizException mismatch) {
+                if (attempt != 0 || !requirements.constrained()) throw mismatch;
+                if (emitter != null) emitter.emit("stage", Map.of("stage","GENERATING","retry",true,"label","填写项与原要求不符，正在重新生成"));
+                llmResp = llmClient.chatForExtraction(preferredModel, systemPrompt, userPrompt +
+                        "\n上次校验未通过：" + mismatch.getMessage() + "。请按原始要求重新输出完整 JSON，保持题目和字段一一对应。");
+                totalTokens += llmResp.totalTokens();
+            }
         }
+        String capturedReasoning = Objects.toString(llmResp.reasoningContent(),"").trim();
 
         if (emitter != null) {
             emitter.emit("stage", Map.of(
@@ -291,42 +307,33 @@ public class ExtractionService {
             ));
         }
 
-        Map<String, Object> draftPayload = null;
         boolean llmUsed = false;
         String usedModel = "deterministic-fallback";
         String llmError = null;
-        int totalTokens = llmResp.totalTokens();
         String reasoningContent = "";
         String reasoningSummary = "";
 
-        if (llmResp.success()) {
-            Optional<JsonNode> parsedOpt = llmClient.parseJsonContent(llmResp.content());
-            if (parsedOpt.isEmpty() && llmResp.reasoningContent() != null && !llmResp.reasoningContent().isBlank()) {
-                parsedOpt = llmClient.parseJsonContent(llmResp.reasoningContent());
+        if (draftPayload != null) {
+            llmUsed = true;
+            usedModel = llmResp.model();
+            if (!capturedReasoning.isBlank()) {
+                reasoningContent = trimToMax(capturedReasoning, 8000);
+                reasoningSummary = trimToMax(capturedReasoning, 600);
             }
-            if (parsedOpt.isPresent() && parsedOpt.get().isObject()) {
-                draftPayload = objectMapper.convertValue(parsedOpt.get(), new TypeReference<>() {});
-                llmUsed = true;
-                usedModel = llmResp.model();
-                if (llmResp.reasoningContent() != null && !llmResp.reasoningContent().isBlank()) {
-                    String fullReasoning = llmResp.reasoningContent().trim();
-                    reasoningContent = trimToMax(fullReasoning, 8000);
-                    reasoningSummary = trimToMax(fullReasoning, 600);
-                }
-            } else {
-                llmError = "大模型返回内容未能解析为标准 JSON，已自动降级为结构化兜底模板";
-                log.warn("[Baize Extraction] LLM JSON parse failed. model={}, contentLen={}",
-                        llmResp.model(), llmResp.content() != null ? llmResp.content().length() : 0);
-            }
+        } else if (llmResp.success()) {
+            llmError = "大模型返回内容未包含有效的图元本体结构化 JSON（可能思考过长导致正文被截断），已自动降级为结构化兜底模板";
+            log.warn("[Baize Extraction] LLM JSON parse/validation failed. model={}, contentLen={}",
+                    llmResp.model(), llmResp.content() != null ? llmResp.content().length() : 0);
         } else {
             llmError = llmResp.errorMessage();
             log.warn("[Baize Extraction] LLM call failed, using fallback. error={}", llmError);
         }
 
         if (draftPayload == null) {
+            if (requirements.constrained()) {
+                throw new BizException(ErrorCode.MODEL_UNAVAILABLE,"模型暂时无法按要求生成表单，未保存草稿，请稍后重试");
+            }
             draftPayload = buildDeterministicFallbackPayload(presetId, industryDomain, defaultTitle, docAccumulator.toString());
-        } else {
-            normalizeDraftPayload(draftPayload, presetId, industryDomain, defaultTitle, docAccumulator.toString());
         }
 
         if (!uploadedRows.isEmpty()) {
@@ -334,6 +341,7 @@ public class ExtractionService {
         }
 
         Map<String, Object> extractMeta = new LinkedHashMap<>();
+        if (requirements.constrained()) extractMeta.put("formRequirements",requirements);
         extractMeta.put("llmUsed", llmUsed);
         extractMeta.put("model", usedModel);
         extractMeta.put("elapsedMs", System.currentTimeMillis() - startMs);
@@ -435,7 +443,15 @@ public class ExtractionService {
     public Map<String, Object> updateDraft(String draftCode, Map<String, Object> body, UserContext ctx) {
         Map<String, Object> existing = loadDraftOrThrow(draftCode);
         String title = strOr(body.get("draftTitle"), String.valueOf(existing.get("draftTitle")));
-        Object payload = body.containsKey("draftPayload") ? body.get("draftPayload") : existing.get("draftPayload");
+        var previous = objectMapper.valueToTree(existing.get("draftPayload"));
+        var payload = objectMapper.valueToTree(body.getOrDefault("draftPayload",existing.get("draftPayload")));
+        if (!(payload instanceof com.fasterxml.jackson.databind.node.ObjectNode updated)) {
+            throw new BizException(ErrorCode.BAD_REQUEST,"草稿格式错误");
+        }
+        // The editable JSON cannot erase or weaken the original request.
+        if (previous.has("_extractMeta")) updated.set("_extractMeta",previous.get("_extractMeta"));
+        else updated.remove("_extractMeta");
+        verifyFormRequirements(updated);
 
         jdbcTemplate.update(
                 """
@@ -446,6 +462,11 @@ public class ExtractionService {
                 title, toJson(payload), draftCode
         );
         return loadDraftOrThrow(draftCode);
+    }
+
+    private void verifyFormRequirements(JsonNode payload) {
+        var saved=payload.path("_extractMeta").path("formRequirements");
+        if (saved.isObject()) SurveyFields.verify(payload,objectMapper.convertValue(saved,FormRequirements.class),objectMapper);
     }
 
     @Transactional
@@ -504,6 +525,7 @@ public class ExtractionService {
         Map<String, Object> payload = draft.get("draftPayload") instanceof Map<?, ?> m
                 ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
 
+        verifyFormRequirements(objectMapper.valueToTree(payload));
         boolean hasExplicitSelection = selection != null && !selection.isEmpty();
         Set<String> selectedObjectTypes = hasExplicitSelection && selection.containsKey("objectTypeCodes")
                 ? toUpperOrRawSet(selection.get("objectTypeCodes"), false) : null;
@@ -747,12 +769,86 @@ public class ExtractionService {
         return result;
     }
 
+    private OpenAiCompatibleLlmClient.LlmResponse invokeExtractionLlm(
+            String model, String systemPrompt, String userPrompt, StreamEventEmitter emitter) {
+        if (emitter != null) {
+            final boolean[] contentStarted = {false};
+            return llmClient.chatForExtractionStream(
+                    model,
+                    systemPrompt,
+                    userPrompt,
+                    rDelta -> emitter.emit("reasoning", Map.of("delta", rDelta)),
+                    cDelta -> {
+                        if (!contentStarted[0]) {
+                            contentStarted[0] = true;
+                            emitter.emit("stage", Map.of(
+                                    "stage", "GENERATING",
+                                    "label", "正在生成五合一结构化 JSON"
+                            ));
+                        }
+                        emitter.emit("content", Map.of("delta", cDelta));
+                    }
+            );
+        }
+        return llmClient.chatForExtraction(model, systemPrompt, userPrompt);
+    }
+
+    /**
+     * 严格校验萃取结果 JSON：仅当解析出的对象包含非空 objectTypes（且至少含一个合法 typeCode）时才视为有效草稿，
+     * 防止从思考过程中误截零碎 JSON 片段（如 {"expr":"2","unit":"人"}）导致静默兜底成 BizEntity。
+     */
+    private Optional<JsonNode> extractValidDraftJson(OpenAiCompatibleLlmClient.LlmResponse llmResp) {
+        if (llmResp == null || !llmResp.success()) {
+            return Optional.empty();
+        }
+        Optional<JsonNode> fromContent = llmClient.parseJsonContent(llmResp.content());
+        if (fromContent.isPresent() && isValidExtractionDraftJson(fromContent.get())) {
+            return fromContent;
+        }
+        if (llmResp.reasoningContent() != null && !llmResp.reasoningContent().isBlank()) {
+            Optional<JsonNode> fromReasoning = llmClient.parseJsonContent(llmResp.reasoningContent());
+            if (fromReasoning.isPresent() && isValidExtractionDraftJson(fromReasoning.get())) {
+                return fromReasoning;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private boolean isValidExtractionDraftJson(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return false;
+        }
+        JsonNode objectTypes = node.path("objectTypes");
+        if (!objectTypes.isArray() || objectTypes.isEmpty()) {
+            return false;
+        }
+        for (JsonNode ot : objectTypes) {
+            if (ot != null && ot.isObject()) {
+                String typeCode = ot.path("typeCode").asText("").trim();
+                if (!typeCode.isBlank()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private String buildExtractionSystemPrompt(String industryDomain) {
         return """
-                你是「白泽」业务协同平台的萃取引擎。请先用简洁清晰的中文分点推理（梳理识别到的实体对象、关键字段、合规红线、动态表单与双方案），然后直接输出一个合法且精炼的 JSON 对象（正文不要输出 JSON 以外的多余文字）。
-                要求：紧扣真实素材；objectTypes 含 1~2 个核心图元本体（typeCode 大驼峰，fieldSchema 含 3~6 个带 type 的字段）；linkTypes 含 1 条本体关系（目标可为本草稿本体或 Incident/Asset）；actions 含 1~2 个 Action 动态表单（actionCode 以 ACTION_ 开头大写，formSchema.fields 含 3~5 个表单项）；rule.spelExpression 必须是合法 Spring SpEL 布尔表达式（仅用 #incident/#form/#row，禁用 T(...)）；simulation.strategyConfig.plans 含 PLAN_A 与 PLAN_B 两个量化对比方案，bindAction 指向 actions[0].actionCode。
+                你是「白泽」业务协同平台的萃取引擎。
+                【思考规范（必须严格遵守）】
+                1. 思考过程必须全程使用简体中文，严禁出现英文句子或中英夹杂的思维链。
+                2. 思考过程必须极简，严格控制在 300 字以内，用 3~5 条简短中文要点（格式如「• 识别实体：…」「• 核心字段：…」「• 合规红线：…」「• 表单与沙盘：…」）直接给出结论。
+                3. 严禁在思考过程中反复犹豫、罗列弃用方案或试写 JSON 片段。
+                【输出规范】
+                正文直接输出一个完整、合法且紧扣上传素材的 JSON 对象（不要输出 Markdown 代码块标记，不要输出 JSON 以外的任何文字）。
+                要求：objectTypes 含 1~2 个紧扣真实素材的核心图元本体（typeCode 大驼峰，fieldSchema 按实际需求定义字段）；linkTypes 含 1 条本体关系（目标可为本草稿本体或 Incident/Asset）；actions 含 1~2 个 Action 动态表单（actionCode 以 ACTION_ 开头大写）。rule.spelExpression 必须是合法 Spring SpEL 布尔表达式（仅用 #incident/#form/#row，禁用 T(...)）；simulation.strategyConfig.plans 含 PLAN_A 与 PLAN_B 两个量化对比方案，bindAction 指向 actions[0].actionCode。
+                formSchema.fields 只列用户需要亲自填写的字段，严格遵守指定的数量，一项就只生成一项，绝不凑字段。编号不是必备输入项。
+                用户决定题目、顺序、控件类型和必填性，用户指定的题目必须逐字保留。不要自作主张添加任何用户未要求的输入项，包括系统字段、评分、备注。一个输入框可回答多个方面，不能擅自拆题。
+                下发给员工填写的表单使用 HOSTED_LEDGER、formSchema.collectionOnly=true。开放式意见用 textarea，枚举题给出 options。规章只校验实际填写项。用户明确要求自己填写的字段不得改为自动生成。
+                系统可自动生成的字段仅限下发批次编号 targetCode、下发周次 surveyWeek，需要时在 formSchema.autoFields 数组列出对应英文名，不能再放进 fields。其余字段不得宣称自动填写。
                 JSON 键结构：
-                {"draftTitle":"15字内标题","summary":"40字内摘要","objectTypes":[{"typeCode":"EntityCode","typeName":"中文名","industryDomain":"%s","adapterMode":"HOSTED_LEDGER","sceneDescription":"适用场景","aliases":["别名1","别名2"],"fieldSchema":[{"key":"code","label":"编号","type":"string","required":true,"searchable":true,"unit":""}]}],"linkTypes":[{"linkCode":"LINK_X","linkName":"关系名","sourceObjectType":"EntityCode","targetObjectType":"Incident","cardinality":"ONE_TO_MANY","joinRule":{"sourceField":"code","targetField":"assetCode","scope":"SAME_DEPOT"},"semanticDesc":"说明"}],"actions":[{"actionCode":"ACTION_X","actionName":"动作表单名","targetObjectType":"EntityCode","adapterMode":"HOSTED_LEDGER","sceneDescription":"场景","triggerIntents":["触发词1","触发词2"],"formSchema":{"fields":[{"name":"targetCode","label":"对象编号","type":"string","required":true,"defaultValue":""}]},"boundRuleCodes":["RULE-X-01"],"processRuleConfig":{"greenChannelEnabled":false,"parallelSpareLock":true,"abRoleTransfer":true},"sodForbiddenRoles":["GROUP_SUPERVISOR"]}],"rule":{"ruleCode":"RULE-X-01","ruleName":"红线简称","kbId":"KB_BUS_SAFE","docRefNo":"来源文号","originalText":"原文条款","spelExpression":"#incident.severity == 'HIGH'","enforcementLevel":"HARD_BLOCK","boundActionCode":"ACTION_X","violationMessage":"拦截提示"},"simulation":{"simCode":"SIM_X","simName":"双方案沙盘名","industryDomain":"%s","triggerObjectType":"EntityCode","summary":"方案对比结论","strategyConfig":{"simCode":"SIM_X","triggerObject":"EntityCode","plans":[{"planId":"PLAN_A","title":"方案A","metrics":[{"label":"影响","expr":"0","unit":"人"},{"label":"成本","expr":"300","unit":"元"}],"checkRules":["RULE-X-01"],"bindAction":"ACTION_X"},{"planId":"PLAN_B","title":"方案B","metrics":[{"label":"影响","expr":"50","unit":"人"},{"label":"成本","expr":"0","unit":"元"}],"checkRules":[],"bindAction":"ACTION_X"}]}},"experience":{"experienceTitle":"经验标题","experienceContent":"排障步骤","savedMinutes":60}}
+                {"draftTitle":"15字内标题","summary":"40字内摘要","objectTypes":[{"typeCode":"EntityCode","typeName":"中文名","industryDomain":"%s","adapterMode":"HOSTED_LEDGER","sceneDescription":"适用场景","aliases":["别名1","别名2"],"fieldSchema":[{"key":"code","label":"编号","type":"string","required":true,"searchable":true,"unit":""}]}],"linkTypes":[{"linkCode":"LINK_X","linkName":"关系名","sourceObjectType":"EntityCode","targetObjectType":"Incident","cardinality":"ONE_TO_MANY","joinRule":{"sourceField":"code","targetField":"assetCode","scope":"SAME_DEPOT"},"semanticDesc":"说明"}],"actions":[{"actionCode":"ACTION_X","actionName":"动作表单名","targetObjectType":"EntityCode","adapterMode":"HOSTED_LEDGER","sceneDescription":"场景","triggerIntents":["触发词1","触发词2"],"formSchema":{"fields":[{"name":"answer","label":"用户指定的题目原文","type":"string","required":true,"defaultValue":""}]},"boundRuleCodes":["RULE-X-01"],"processRuleConfig":{"greenChannelEnabled":false,"parallelSpareLock":true,"abRoleTransfer":true},"sodForbiddenRoles":["GROUP_SUPERVISOR"]}],"rule":{"ruleCode":"RULE-X-01","ruleName":"红线简称","kbId":"KB_BUS_SAFE","docRefNo":"来源文号","originalText":"原文条款","spelExpression":"#form.answer == null","enforcementLevel":"HARD_BLOCK","boundActionCode":"ACTION_X","violationMessage":"拦截提示"},"simulation":{"simCode":"SIM_X","simName":"双方案沙盘名","industryDomain":"%s","triggerObjectType":"EntityCode","summary":"方案对比结论","strategyConfig":{"simCode":"SIM_X","triggerObject":"EntityCode","plans":[{"planId":"PLAN_A","title":"方案A","metrics":[{"label":"影响","expr":"0","unit":"人"},{"label":"成本","expr":"300","unit":"元"}],"checkRules":["RULE-X-01"],"bindAction":"ACTION_X"},{"planId":"PLAN_B","title":"方案B","metrics":[{"label":"影响","expr":"50","unit":"人"},{"label":"成本","expr":"0","unit":"元"}],"checkRules":[],"bindAction":"ACTION_X"}]}},"experience":{"experienceTitle":"经验标题","experienceContent":"排障步骤","savedMinutes":60}}
                 """.formatted(industryDomain, industryDomain);
     }
 
@@ -761,7 +857,7 @@ public class ExtractionService {
      */
     @SuppressWarnings("unchecked")
     private void normalizeDraftPayload(
-            Map<String, Object> payload, String presetId, String domain, String fallbackTitle, String docText) {
+            Map<String, Object> payload, String presetId, String domain, String fallbackTitle, String docText, boolean requestedForm) {
         if (strOr(payload.get("draftTitle"), "").isBlank()) {
             payload.put("draftTitle", fallbackTitle);
         }
@@ -826,7 +922,10 @@ public class ExtractionService {
         ruleMap.putIfAbsent("originalText", docText.isBlank() ? String.valueOf(ruleMap.get("ruleName")) : trimToMax(docText, 400));
         ruleMap.putIfAbsent("enforcementLevel", "HARD_BLOCK");
         String expr = strOr(ruleMap.get("spelExpression"), "");
-        if (expr.isBlank() || !spelRuleEngine.validateSyntax(expr).valid()) {
+        if (requestedForm && expr.isBlank()) {
+            ruleMap.put("spelExpression","false");
+        } else if (expr.isBlank() || !spelRuleEngine.validateSyntax(expr).valid()) {
+            if (requestedForm) throw FormRequirements.invalid("表单规则语法错误");
             ruleMap.put("spelExpression", defaultSpelForDomain(presetId, domain));
         }
         payload.put("rule", ruleMap);

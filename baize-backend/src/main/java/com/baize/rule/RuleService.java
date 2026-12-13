@@ -324,7 +324,9 @@ public class RuleService {
                 """;
         String userPrompt = "文号：" + docRefNo + "\n目标动作：" + boundActionCode + "\n规章原文：" + originalText;
 
-        OpenAiCompatibleLlmClient.LlmResponse llmResp = llmClient.chatFast(systemPrompt, userPrompt);
+        OpenAiCompatibleLlmClient.LlmResponse llmResp = llmClient.chat(com.baize.agent.ModelRegistry.selection(
+                java.util.Objects.toString(payload.get("model"),""),java.util.Objects.toString(payload.get("reasoningEffort"),"")),
+                systemPrompt,userPrompt,1024,0.2);
         if (llmResp.success()) {
             Optional<JsonNode> jsonOpt = llmClient.parseJsonContent(llmResp.content());
             if (jsonOpt.isPresent()) {

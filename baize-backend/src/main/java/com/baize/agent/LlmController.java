@@ -1,54 +1,60 @@
 package com.baize.agent;
 
 import com.baize.common.ApiResponse;
+import com.baize.common.BizException;
+import com.baize.common.ErrorCode;
+import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContextHolder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
-/**
- * 大模型提供方状态与连通性探针接口。
- */
 @RestController
 @RequestMapping("/api/agent/llm")
 @RequiredArgsConstructor
 public class LlmController {
-
-    private final LlmProperties llmProperties;
+    private final ModelRegistry registry;
     private final OpenAiCompatibleLlmClient llmClient;
+    private final FourDimPermissionGuard guard;
+
+    private void requireAdmin(){
+        var ctx=UserContextHolder.require();
+        guard.assertMenuAccess(ctx,"iam");
+        if(!ctx.hasRole("CONFIG_ADMIN"))throw new BizException(ErrorCode.PERM_MENU_DENIED,"仅配置管理员可管理模型服务");
+    }
+
+    @GetMapping("/catalog")
+    public ApiResponse<?> catalog(){
+        UserContextHolder.require();
+        return ApiResponse.ok(registry.choices());
+    }
+    @GetMapping("/settings")
+    public ApiResponse<?> settings(){
+        requireAdmin();
+        return ApiResponse.ok(registry.adminView());
+    }
+    @PutMapping("/settings")
+    public ApiResponse<?> save(@RequestBody ModelRegistry.Catalog catalog){
+        requireAdmin();
+        return ApiResponse.ok(registry.save(catalog));
+    }
 
     @GetMapping("/status")
-    public ApiResponse<Map<String, Object>> status() {
+    public ApiResponse<?> status(){
         UserContextHolder.require();
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("enabled", llmProperties.isEnabled());
-        data.put("configured", llmProperties.isConfigured());
-        data.put("baseUrl", llmProperties.normalizedBaseUrl());
-        data.put("fastModel", llmProperties.getFastModel());
-        data.put("deepModel", llmProperties.getDeepModel());
-        data.put("offlineFallback", llmProperties.isOfflineFallback());
-        data.put("availableModels", llmProperties.isConfigured() ? llmClient.listModels() : List.of());
-        return ApiResponse.ok(data);
+        var t=registry.resolve("");
+        return ApiResponse.ok(Map.of("configured",!t.key().isBlank(),"model",t.name(),"availableModels",registry.choices().get("models")));
     }
 
     @PostMapping("/ping")
-    public ApiResponse<Map<String, Object>> ping(@RequestBody(required = false) Map<String, String> body) {
-        UserContextHolder.require();
-        String model = body != null ? body.getOrDefault("model", llmProperties.getFastModel()) : llmProperties.getFastModel();
-        String prompt = body != null ? body.getOrDefault("prompt", "你好") : "你好";
-
-        OpenAiCompatibleLlmClient.LlmResponse resp = llmClient.chatSimple(model, prompt);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("success", resp.success());
-        result.put("model", resp.model());
-        result.put("reply", resp.content());
-        result.put("elapsedMs", resp.elapsedMs());
-        result.put("totalTokens", resp.totalTokens());
-        result.put("error", resp.errorMessage());
-        return ApiResponse.ok(result);
+    public ApiResponse<?> ping(@RequestBody(required=false) Map<String,String> request){
+        requireAdmin();
+        var body=request==null?Map.<String,String>of():request;
+        String selection=ModelRegistry.selection(body.get("model"),body.get("reasoningEffort"));
+        var res=llmClient.chatSimple(selection,"请仅回复 OK");
+        boolean ok=res.success()&&!res.content().isBlank();
+        return ApiResponse.ok(Map.of("success",ok,"model",res.model()==null?"":res.model(),
+                "elapsedMs",res.elapsedMs(),"error",ok?"":res.errorMessage()==null?"模型没有返回正文":res.errorMessage()));
     }
 }
