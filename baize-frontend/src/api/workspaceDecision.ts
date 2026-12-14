@@ -20,6 +20,8 @@ export interface BusinessForm {
   fields:{name:string; label:string; type:string; required:boolean; options:{value:string;label:string}[]}[]
 }
 interface Decision {
+  recipient?:string
+  content?:string
   batchId?:string
   choices?: IntentChoice[]
   objectType?: string

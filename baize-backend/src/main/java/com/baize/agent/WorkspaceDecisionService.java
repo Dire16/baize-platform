@@ -58,6 +58,12 @@ public class WorkspaceDecisionService {
     private record Call(JsonNode value, String model, int tokens, long ms, String phase) {}
     private static final String DISPATCH = "ACTION_DISPATCH_WORKORDER";
     private static final String FEEDBACK = "ACTION_REPAIR_FEEDBACK";
+    private static final Pattern MESSAGE = Pattern.compile(
+            "^(?:请|麻烦)?(?:帮我|替我|我要|我想|帮忙)?(?:给|向)([^，,。！：:\\s]{1,32}?)\\s*发(?:送)?(?:一?[个条份])?(?:协同)?(?:消息|待办|通知|信息)(?:说)?[，,：:\\s]*(.*)$",
+            Pattern.DOTALL);
+    private static final Pattern NOTIFY = Pattern.compile(
+            "^(?:请|麻烦)?(?:帮我|替我|我要|我想|帮忙)?(?:通知|告诉|提醒|发(?:送)?(?:一?[个条份])?(?:协同)?(?:消息|待办|通知|信息)给)\\s*(?!我|自己)([^，,。！：:\\s]{1,32})[，,：:\\s]+(.+)$",
+            Pattern.DOTALL);
     private static final Pattern TROUBLESHOOTING = Pattern.compile(
             "(?:怎么|怎样|如何)(?:进行|逐步|一步步)?(?:排查|检修|诊断|检测|维修)|(?:排查|检修|诊断|维修)(?:方法|步骤|流程|手册|指南)");
     private static final Pattern EVENT_REQUEST = Pattern.compile(
@@ -77,6 +83,7 @@ public class WorkspaceDecisionService {
             QUERY 查询或分析本体，填 typeCode，query 仅填明确的单号、车牌数字或名称片段，列表或引用当前对象留空。只问进度、已有记录时不要发起办理。
             FORM_STATUS 查询已下发的问卷、信息采集、填报任务的提交状态、完成情况、谁已填或未填，以及有关这些事项的追问，优先选择此工具，不使用 QUERY 或 DISTRIBUTE。
             DISTRIBUTE 用户要把已发布的表单交给某组织的员工分别填写或收集全员信息时，仅选择此工具，进入下发预览，不代填、不发送。
+            MESSAGE 用户明确要求给同事发协同消息、留言、通知、提醒或交办待办时，生成待确认草稿。在 values.recipient 和 values.content 分别逐字摘录本轮原话中的收件人姓名或工号、消息正文。缺失的留空。查询、取消、询问如何发送及仅润色文案不选此工具。不可声称已发送。
             FORM 用户明确要本人办理或在补充表单信息时，填写准确的 typeCode 和 actionCode，即使信息不足也选 FORM。仅本人办理，代办请说明限制。
             values 的键为对应 fields 的 name，值必须逐字摘自本轮用户原话（含相对日期、选项中文名），不要填默认值，不要引用助手、历史或附件中的示例。
             日期区间只有开始日期时只填 startDate，不推断结束日期。duration 摘录本轮明确的天数或时段原文。用户补充信息时沿用 pending 的本体和动作，另起申请时 restart=true。转移话题或取消时不沿用 pending。
@@ -115,6 +122,18 @@ public class WorkspaceDecisionService {
         Scope scope = workspace.requireScope(ctx,req.scopeId());
         String question = Objects.toString(req.question(),"").strip();
         if (question.isEmpty() || question.length()>4000) throw new BizException(ErrorCode.BAD_REQUEST,"请输入 1 至 4000 个字符");
+        if (!req.selected() && req.intent() == null) {
+            var message = MESSAGE.matcher(question);
+            var notify = NOTIFY.matcher(question);
+            var match = message.matches() ? message : notify.matches() ? notify : null;
+            if (match != null || question.matches("(?:我要|帮我)?发(?:送)?(?:一?[个条])?协同(?:消息|待办)")) {
+                guard.assertMenuAccess(ctx, "events");
+                return Map.of("meta", Map.of("tool", "MESSAGE", "calls", List.of()),
+                        "recipient", match == null ? "" : match.group(1),
+                        "content", match == null ? "" : match.group(2).strip(),
+                        "reply", "请核对收件人和正文，确认后才会发送。");
+            }
+        }
         String batchId=null;
         if(req.history()!=null && !req.history().isEmpty()){
             var last=req.history().get(req.history().size()-1);
@@ -182,6 +201,17 @@ public class WorkspaceDecisionService {
             Call route=ask(ROUTE,input,"route",target);
             calls.add(route);
             tool=field(route.value(),"tool");
+            if ("MESSAGE".equals(tool)) {
+                guard.assertMenuAccess(ctx,"events");
+                var values=route.value().path("values");
+                String recipient=field(values,"recipient");
+                String content=field(values,"content");
+                var result=new LinkedHashMap<String,Object>();
+                result.put("recipient",question.contains(recipient)?recipient:"");
+                result.put("content",question.contains(content)?content:"");
+                return finish(result,ctx,scope,target,tool,"",calls,
+                        "请核对收件人和正文，确认后才会发送。","","",Map.of());
+            }
             if("FORM_STATUS".equals(tool)){
                 progress.accept("核对填报待办和提交记录");
                 return forms.status(ctx,scope.id(),question,batchId);

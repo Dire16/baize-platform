@@ -58,6 +58,21 @@ class WorkspaceDecisionServiceTest {
                 "assignees",List.of(Map.of("userCode","U1"))));
     }
 
+    @Test void messageRouteOnlyUsesExcerptsAndDoesNotTreatQuestionsAsNotifications(){
+        answers.add("""
+                {"tool":"MESSAGE","values":{"recipient":"李师傅","content":"模型编造的内容"}}
+                """);
+        var req=new WorkspaceDecisionService.Request("west","麻烦捎个口信给李师傅，明早九点开会",null,false,List.of(),null,null,null);
+        var result=service.decide(req,user,s->{});
+        verify(guard).assertMenuAccess(user,"events");
+        assertThat(result).containsEntry("recipient","李师傅").containsEntry("content","").containsEntry("action","");
+        answers.add("""
+                {"tool":"REPLY","reply":"可以在对话中描述需求。"}
+                """);
+        var question=new WorkspaceDecisionService.Request("west","告诉我，怎么发协同消息？",null,false,List.of(),null,null,null);
+        assertThat(service.decide(question,user,s->{})).doesNotContainKey("recipient");
+    }
+
     private void answer(String plan){
         answers.add("""
                 {"tool":"FORM","typeCode":"Incident","actionCode":"ACTION_DISPATCH_WORKORDER"}

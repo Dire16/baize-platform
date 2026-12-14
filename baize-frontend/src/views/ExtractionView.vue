@@ -836,16 +836,45 @@
                   <table class="w-full table-fixed text-left border-collapse text-[12px]">
                     <thead>
                       <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                        <th class="py-2 px-3.5 w-[32%]">字段名</th>
+                        <th class="py-2 px-3.5 w-[32%]">
+                          <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              class="w-3.5 h-3.5 shrink-0 accent-blue-700 cursor-pointer"
+                              aria-label="全选当前本体字段"
+                              :disabled="!currentFieldRows.length"
+                              :checked="currentFieldRows.length > 0 && selectedFields.length === currentFieldRows.length"
+                              :indeterminate="selectedFields.length > 0 && selectedFields.length < currentFieldRows.length"
+                              @change="toggleAllFields"
+                            />
+                            <span>字段名</span>
+                            <span class="font-normal tabular text-blue-700">已选 {{ selectedFields.length }}/{{ currentFieldRows.length }}</span>
+                          </label>
+                        </th>
                         <th class="py-2 px-3 w-[32%]">字段键</th>
                         <th class="py-2 px-3 w-[20%]">类型</th>
                         <th class="py-2 px-3 w-[16%]">约束</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
-                      <tr v-for="(f, fIdx) in currentObjectType.fieldSchema || []" :key="f.key || fIdx" class="hover:bg-slate-50">
-                        <td class="py-2 px-3.5 font-medium text-slate-800 truncate" :title="f.label">{{ f.label || f.key }}</td>
-                        <td class="py-2 px-3 font-mono text-[11.5px] text-slate-600 truncate" :title="f.key">{{ f.key }}</td>
+                      <tr
+                        v-for="{ field: f, key, checked } in currentFieldRows"
+                        :key="key"
+                        class="hover:bg-slate-50"
+                        :class="{ 'opacity-60': !checked }"
+                      >
+                        <td class="py-2 px-3.5 font-medium text-slate-800" :title="f.label || key">
+                          <label class="flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              class="w-3.5 h-3.5 shrink-0 accent-blue-700 cursor-pointer"
+                              :checked="checked"
+                              @change="toggleField(key)"
+                            />
+                            <span class="truncate">{{ f.label || key }}</span>
+                          </label>
+                        </td>
+                        <td class="py-2 px-3 font-mono text-[11.5px] text-slate-600 truncate" :title="key">{{ key }}</td>
                         <td class="py-2 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
                           {{ f.type || 'string' }}{{ f.unit ? ` (${f.unit})` : '' }}
                         </td>
@@ -855,6 +884,12 @@
                       </tr>
                     </tbody>
                   </table>
+                  <p
+                    v-if="currentFieldRows.length && !selectedFields.length && isObjectSelected(currentObjectType.typeCode)"
+                    class="px-3.5 py-2 text-xs text-amber-700 bg-amber-50"
+                  >
+                    请至少选择一个字段，或取消勾选此本体的「纳入发布」。
+                  </p>
                 </div>
 
                 <div v-if="draftLinkTypes.length > 0" class="bz-card p-3 space-y-2">
@@ -1200,7 +1235,7 @@
                 {{ selectionSummaryText }}
               </span>
               <button
-                v-if="totalSelectedPublishCount < totalAvailablePublishCount"
+                v-if="totalSelectedPublishCount < totalAvailablePublishCount || excludedFields.size"
                 type="button"
                 class="text-[11.5px] text-blue-700 hover:underline whitespace-nowrap"
                 @click="selectAllPublishItems"
@@ -1405,6 +1440,7 @@ import http, { extractErrorMessage, extractIntercept, type ApiResponse } from '@
 import { useAuthStore, type IndustryDomainOption } from '@/stores/auth'
 import DialogFormPreview, {
   type ActionPreviewInput,
+  type FieldDef,
   type OntologyPreviewInput,
   type SimulationPreviewInput
 } from '@/components/DialogFormPreview.vue'
@@ -1594,7 +1630,7 @@ const publishSelection = reactive({
   linkCodes: [] as string[],
   actionCodes: [] as string[],
   includeRule: true,
-  includeSimulation: true,
+  includeSimulation: false,
   includeHostedInstances: true
 })
 
@@ -1751,11 +1787,49 @@ const currentObjectType = computed<OntologyPreviewInput | null>(() => {
   return draftObjectTypes.value[selectedObjectIdx.value] || draftObjectTypes.value[0] || null
 })
 
+// Only exclusions are saved, so new fields and drafts without a selection start checked.
+const excludedFields = reactive(new Map<string, Set<string>>())
+
+function fieldKey(field: FieldDef) {
+  return String(field.key || field.name || field.label || '').trim()
+}
+
+const currentFieldRows = computed(() => {
+  const ot = currentObjectType.value
+  const excluded = excludedFields.get(ot?.typeCode || '')
+  return (ot?.fieldSchema || []).map(field => {
+    const key = fieldKey(field)
+    return { field, key, checked: !excluded?.has(key) }
+  })
+})
+
+const selectedFields = computed(() => currentFieldRows.value.filter(row => row.checked).map(row => row.field))
+
+function toggleField(key: string) {
+  const code = currentObjectType.value?.typeCode
+  if (!code) return
+  const excluded = excludedFields.get(code) || new Set<string>()
+  if (!excluded.delete(key)) excluded.add(key)
+  if (excluded.size) excludedFields.set(code, excluded)
+  else excludedFields.delete(code)
+}
+
+function toggleAllFields() {
+  const code = currentObjectType.value?.typeCode
+  if (!code) return
+  if (selectedFields.value.length === currentFieldRows.value.length) {
+    excludedFields.set(code, new Set(currentFieldRows.value.map(row => row.key)))
+  } else {
+    excludedFields.delete(code)
+  }
+}
+
 const selectedOntologyPreview = computed<OntologyPreviewInput | null>(() => {
   const ot = currentObjectType.value
   if (!ot) return null
   return {
     ...ot,
+    fieldSchema: selectedFields.value,
     industryDomain: ot.industryDomain || activeDraft.value?.industryDomain || 'GENERAL'
   }
 })
@@ -1907,6 +1981,7 @@ function toggleActionSelection(code?: string) {
 }
 
 function selectAllPublishItems() {
+  excludedFields.clear()
   publishSelection.objectTypeCodes = draftObjectTypes.value
     .map((ot) => String(ot.typeCode || ''))
     .filter(Boolean)
@@ -1933,6 +2008,15 @@ function initPublishSelectionFromPayload(payload: Record<string, unknown>) {
     .filter(Boolean)
 
   const saved = payload._publishSelection as Record<string, unknown> | undefined
+  excludedFields.clear()
+  const savedFields = saved?.excludedFieldKeysByType as Record<string, unknown> | undefined
+  for (const ot of draftObjectTypes.value) {
+    if (!ot.typeCode) continue
+    const keys = savedFields?.[ot.typeCode]
+    if (!Array.isArray(keys)) continue
+    const excluded = new Set((ot.fieldSchema || []).map(fieldKey).filter(key => keys.includes(key)))
+    if (excluded.size) excludedFields.set(ot.typeCode, excluded)
+  }
   if (saved && typeof saved === 'object') {
     publishSelection.objectTypeCodes = Array.isArray(saved.objectTypeCodes)
       ? (saved.objectTypeCodes as unknown[]).map(String).filter((c) => allObjCodes.includes(c))
@@ -1944,14 +2028,14 @@ function initPublishSelectionFromPayload(payload: Record<string, unknown>) {
       ? (saved.actionCodes as unknown[]).map(String).filter((c) => allActionCodes.includes(c))
       : [...allActionCodes]
     publishSelection.includeRule = saved.includeRule !== false
-    publishSelection.includeSimulation = saved.includeSimulation !== false
+    publishSelection.includeSimulation = saved.includeSimulation === true
     publishSelection.includeHostedInstances = saved.includeHostedInstances !== false
   } else {
     publishSelection.objectTypeCodes = [...allObjCodes]
     publishSelection.linkCodes = [...allLinkCodes]
     publishSelection.actionCodes = [...allActionCodes]
     publishSelection.includeRule = true
-    publishSelection.includeSimulation = true
+    publishSelection.includeSimulation = false
     publishSelection.includeHostedInstances = true
   }
 }
@@ -1959,6 +2043,7 @@ function initPublishSelectionFromPayload(payload: Record<string, unknown>) {
 function buildPublishSelectionPayload() {
   return {
     objectTypeCodes: [...publishSelection.objectTypeCodes],
+    excludedFieldKeysByType: Object.fromEntries(Array.from(excludedFields, ([code, keys]) => [code, [...keys]])),
     linkCodes: [...publishSelection.linkCodes],
     actionCodes: [...publishSelection.actionCodes],
     includeRule: publishSelection.includeRule,
@@ -2211,6 +2296,7 @@ function applyRawJsonChanges() {
     if (prevMeta && !parsed._extractMeta) {
       parsed._extractMeta = prevMeta
     }
+    parsed._publishSelection = buildPublishSelectionPayload()
     activeDraft.value.draftPayload = parsed
     if (typeof parsed.draftTitle === 'string' && parsed.draftTitle.trim()) {
       activeDraft.value.draftTitle = parsed.draftTitle.trim()
@@ -2515,6 +2601,16 @@ async function runImpactScan() {
 
 async function publishDraft() {
   if (!activeDraft.value) return
+  const emptyIndex = draftObjectTypes.value.findIndex(ot => {
+    const excluded = excludedFields.get(ot.typeCode || '')
+    return isObjectSelected(ot.typeCode) && excluded && ot.fieldSchema?.every(field => excluded.has(fieldKey(field)))
+  })
+  if (emptyIndex >= 0) {
+    resultTab.value = 'ontology'
+    selectedObjectIdx.value = emptyIndex
+    auth.showToast('请至少选择一个字段，或取消发布该本体', 'amber')
+    return
+  }
   if (totalSelectedPublishCount.value === 0) {
     auth.showToast('请至少勾选一项需要发布的萃取内容', 'amber')
     return

@@ -515,7 +515,7 @@ public class ExtractionService {
 
     /**
      * 单一数据库事务：按用户勾选清单把五合一萃取草稿选择性写入线上本体/关系/Action 表单/规章/沙盘/知识库与轻托管实例表。
-     * 当 selection 为空时默认全量发布（兼容旧调用）。
+     * 默认保留本体的全部字段，沙盘仅在明确勾选时发布。
      */
     @Transactional
     @SuppressWarnings("unchecked")
@@ -535,8 +535,9 @@ public class ExtractionService {
                 ? toUpperOrRawSet(selection.get("actionCodes"), true) : null;
         boolean includeRule = !hasExplicitSelection || !selection.containsKey("includeRule")
                 || Boolean.TRUE.equals(selection.get("includeRule"));
-        boolean includeSimulation = !hasExplicitSelection || !selection.containsKey("includeSimulation")
-                || Boolean.TRUE.equals(selection.get("includeSimulation"));
+        boolean includeSimulation = hasExplicitSelection && Boolean.TRUE.equals(selection.get("includeSimulation"));
+        Map<?, ?> excludedFields = hasExplicitSelection && selection.get("excludedFieldKeysByType") instanceof Map<?, ?> fields
+                ? fields : Map.of();
         boolean includeHostedInstances = !hasExplicitSelection || !selection.containsKey("includeHostedInstances")
                 || Boolean.TRUE.equals(selection.get("includeHostedInstances"));
 
@@ -559,6 +560,7 @@ public class ExtractionService {
                         t.putIfAbsent("typeName", tc);
                         t.putIfAbsent("industryDomain", domain);
                         t.putIfAbsent("adapterMode", "HOSTED_LEDGER");
+                        filterObjectFields(t, toUpperOrRawSet(excludedFields.get(tc), false));
                         ontologyKernelService.upsertObjectType(t, ctx);
                         publishedTypeCodes.add(tc);
                         publishedTypes++;
@@ -767,6 +769,20 @@ public class ExtractionService {
         result.put("publishedInstances", publishedInstances);
         result.put("traceId", traceId);
         return result;
+    }
+
+    // 只替换发布副本的字段列表，保留草稿中的完整定义，方便重新勾选。
+    private void filterObjectFields(Map<String, Object> type, Set<String> excluded) {
+        if (excluded.isEmpty() || !(type.get("fieldSchema") instanceof List<?> fields)) return;
+        var selected = fields.stream().filter(item -> {
+            if (!(item instanceof Map<?, ?> field)) return true;
+            String key = strOr(field.get("key"), strOr(field.get("name"), strOr(field.get("label"), "")));
+            return !excluded.contains(key);
+        }).toList();
+        if (selected.isEmpty()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "本体「" + type.get("typeName") + "」请至少选择一个字段，或取消发布该本体");
+        }
+        type.put("fieldSchema", selected);
     }
 
     private OpenAiCompatibleLlmClient.LlmResponse invokeExtractionLlm(

@@ -12,19 +12,19 @@
         <button v-for="t in tabs" :key="t" class="h-12 text-[12.5px] text-slate-500" :class="{active:t===tab}" @click="tab=t">
           {{t}}<span v-if="t==='待办' && (todos.length || auth.messageCount)" class="text-blue-700 tabular ml-1">{{todos.length+auth.messageCount}}</span>
         </button>
-        <button @click="reload()" class="bz-btn-ghost ml-auto w-6 h-7" aria-label="刷新列表" title="刷新列表">
+        <button @click="tab==='会话'?loadHistory():reload()" class="bz-btn-ghost ml-auto w-6 h-7" aria-label="刷新列表" title="刷新列表">
           <svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M17 4v5h-5M17 9a7 7 0 1 0-1 5"/></svg>
         </button>
       </div>
       <div class="p-2 flex-1 overflow-y-auto">
-        <div v-if="error" class="notice">{{error}}<button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
-        <template v-else-if="tab==='会话'">
-          <button v-for="s in sessions" :key="s.id" class="event" :class="{current:session===s}" @click="change(s)">
-            <b class="truncate block">{{s.name}}</b>
-            <small>{{s.messages.length}} 条请求</small>
-          </button>
-          <p class="notice">会话仅在本次工作台保留</p>
+        <template v-if="tab==='会话'">
+          <p v-if="historyError" role="alert" class="notice">{{historyError}} <button class="text-blue-700" @click="loadHistory">重试</button></p>
+          <p v-if="historyLoading" class="notice">正在加载会话…</p>
+          <ChatList v-else :key="ws.epoch" :scope-id="ws.selected" :projects="projects" :chats="chats" :active="session.id"
+            @start="change(undefined,$event)" @select="openChat" @created="projects.unshift($event)"
+            @removed="removeProject" @renamed="renameProject" @edited="updateChat"/>
         </template>
+        <div v-else-if="error" class="notice">{{error}}<button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
         <template v-else>
           <RouterLink v-if="tab==='待办' && auth.hasMenu('events')" to="/events" class="block px-2 py-2 text-xs text-blue-700">
             协同消息和工单 · {{auth.messageCount}} 条消息待办
@@ -41,16 +41,18 @@
           <p v-if="!rows.length" class="notice">{{loading?'正在加载…':tab==='待办'?'当前范围暂无交接待办':'当前范围暂无事件'}}</p>
         </template>
       </div>
-      <button class="bz-btn-secondary m-3 h-8 shrink-0" @click="change()">＋ 新建会话</button>
+      <button class="bz-btn-secondary m-3 h-8 shrink-0" @click="change(undefined,session.projectId)">＋ 新建会话</button>
     </aside>
-    <section class="dialog bz-surface" :class="{empty:!session.messages.length}">
+    <section class="dialog bz-surface" :class="{empty:!session.messages.length}" :aria-busy="reading">
       <header class="px-3 sm:px-4 flex h-12 items-center gap-2 border-b shrink-0">
-        <button class="bz-btn-secondary open-inbox px-2 h-7 text-xs" @click="drawer='inbox'">事件</button>
-        <h2 class="font-semibold text-sm truncate">{{entry?.graph.center.properties.assetCode||'智能协同工作台'}}</h2>
-        <SendTask v-if="auth.hasMenu('events')" ref="task" :key="auth.currentUser?.userCode"/>
+        <button class="bz-btn-secondary open-inbox px-2 h-7 text-xs shrink-0" @click="drawer='inbox'">会话与事件</button>
+        <h2 class="font-semibold text-sm truncate">
+          <span v-if="projectName" class="text-slate-500 font-normal">{{projectName}} / </span>
+          {{entry?.graph.center.properties.assetCode || (session.messages.length || projectName ? session.name : '智能协同工作台')}}
+        </h2>
         <button v-if="entry" class="bz-btn-ghost text-xs px-1 h-7" :disabled="running||submitting" @click="unlink">解除关联</button>
         <button v-if="entry" class="bz-btn-secondary open-map px-2 h-7 ml-auto" @click="drawer='map'">白泽图</button>
-        <button v-else class="bz-btn-ghost ml-auto h-8 w-8" aria-label="新建会话" title="新建会话" @click="change()">
+        <button v-else class="bz-btn-ghost ml-auto h-8 w-8 shrink-0" aria-label="新建会话" title="新建会话" @click="change(undefined,session.projectId)">
           <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M9 3H3v14h14v-6M9 9l7-7 2 2-7 7-3 1z"/></svg>
         </button>
       </header>
@@ -72,10 +74,12 @@
             <div v-if="m.chosen" class="text-right text-xs text-blue-700">已选择 · {{m.chosen}}</div>
             <FormDispatch v-if="m.distribute && !m.text && m===session.messages[session.messages.length-1]" :scope-id="ws.selected"
               :question="m.question==='下发表单'?'':m.question" :disabled="running"
-              @submitting="submitting=$event" @sent="Object.assign(m,$event)"/>
+              @submitting="submitting=$event" @sent="finishDraft(m,$event)"/>
             <p v-else-if="m.distribute && !m.text" class="text-xs text-slate-500">未下发，草稿已失效</p>
-            <button v-if="auth.hasMenu('events') && !m.busy && !m.target && !m.distribute && !m.batchId && m.question.length<=2000"
-              class="block ml-auto text-xs text-slate-500 hover:text-blue-700" @click="task?.open(m.question)">转为协同待办</button>
+            <SendTask v-if="m.task && auth.hasMenu('events') && m===session.messages[session.messages.length-1]"
+              :draft="m.task" :disabled="running" @submitting="submitting=$event" @done="finishDraft(m,{text:$event})"/>
+            <p v-else-if="m.task" class="text-xs text-slate-500">未发送，草稿已失效</p>
+            <p v-if="m.attached" class="text-xs text-slate-500">本轮含临时附件，预览已过期</p>
             <div v-if="m.source" class="border-l-2 pl-3 leading-5 text-slate-600">
               <div class="text-xs text-slate-500 mb-1">事件台账 · {{m.source.instanceCode}} · {{status(m.source.status)}}</div>
               {{m.source.properties.faultSummary || m.source.title}}
@@ -92,7 +96,11 @@
               <span v-if="m.objectType">{{m.objectType}}</span>
               <span v-if="m.action&&!m.receipt">{{session.active===m.id?'待确认草稿':'已失效'}}</span>
             </div>
-            <p v-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap">{{m.text}}</p>
+            <p v-if="m.recording" class="text-xs text-slate-500" role="status">正在保存处理结果…</p>
+            <p v-else-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap">{{m.text}}</p>
+            <p v-if="m.saveError && !m.busy" role="alert" class="text-xs text-red-700">保存失败 · {{m.saveError}}
+              <button class="ml-2 underline" @click="persist(session,m)">重新保存</button>
+            </p>
             <div v-if="m.choices?.length && m===session.messages[session.messages.length-1] && !m.busy"
               class="intents" role="group" :aria-label="m.text">
               <button v-for="(choice,i) in m.choices" :key="i" :disabled="running||submitting" @click="choose(m,choice)">
@@ -147,9 +155,10 @@
           </div>
         </div>
       </div>
-      <div class="lane pb-4 shrink-0">
-        <ChatComposer ref="composer" :key="session.id" :scope-id="ws.selected" :running="running" :locked="submitting"
-          :placeholder="entry?'继续询问当前事件，或聊点别的…':'直接描述你的问题或想办的事…'" @dirty="typing=$event" @send="(q,files,excerpt)=>send(q,files,undefined,undefined,excerpt)" @stop="stop"/>
+      <div v-if="reading" class="grid place-items-center py-5"><LatticeLoader label="读取会话"/></div>
+      <div v-show="!reading" class="lane pb-4 shrink-0">
+        <ChatComposer ref="composer" :key="session.id" :scope-id="ws.selected" :running="running" :locked="submitting||reading"
+          :placeholder="entry?'继续询问当前事件，或聊点别的…':auth.hasMenu('events')?'输入问题，或说「通知李师傅，明早九点开会」':'直接描述你的问题或想办的事…'" @dirty="typing=$event" @send="(q,files,excerpt)=>send(q,files,undefined,undefined,excerpt)" @stop="stop"/>
         <div v-if="!session.messages.length" class="flex items-center justify-center flex-wrap mt-4 gap-2">
           <button v-if="events.length" class="bz-btn-ghost h-8 px-3" @click="send('查看当前事件')">查看事件</button>
           <button v-if="canLeave" class="bz-btn-ghost h-8 px-3" @click="send('我要请假')">我要请假</button>
@@ -178,52 +187,166 @@ import LatticeLoader from '@/components/LatticeLoader.vue'
 import BaizeGraph from '@/components/workspace/BaizeGraph.vue'
 import ActionForm,{type Receipt} from '@/components/workspace/ActionForm.vue'
 import ChatComposer,{type Attachment} from '@/components/workspace/ChatComposer.vue'
-import SendTask from '@/components/workspace/SendTask.vue'
+import SendTask,{type TaskDraft} from '@/components/workspace/SendTask.vue'
+import ChatList,{type Chat,type Project} from '@/components/workspace/ChatList.vue'
 import FormDispatch from '@/components/workspace/FormDispatch.vue'
-const task=ref<InstanceType<typeof SendTask>>()
 
 interface Message {
+  task?:TaskDraft; attached?:boolean; saveError?:string; recording?:boolean
   batchId?:string
   distribute?:boolean
   choices?:IntentChoice[]; chosen?:string; attachmentText?:string; focusCode?:string
   pending?:PendingForm; form?:BusinessForm; objectType?:string; requestId?:string
-  id:number; question:string; steps:string[]; busy:boolean; elapsed:string
+  id:string; question:string; steps:string[]; busy:boolean; elapsed:string
   source?:Incident; target?:Incident; advice?:string; model?:string; traceId?:string; draft?:Draft; documents?:{title:string;excerpt:string}[]
   text?:string; error?:string; entry?:Entry; action?:string; receipt?:Receipt; files?:Attachment[]; candidates?:Incident[]
 }
-interface Session {id:number;name:string;messages:Message[];entry?:Entry;resource?:string;active?:number}
+interface Session extends Chat {messages:Message[];entry?:Entry;resource?:string;active?:string;loaded:boolean}
 const models=useModels()
 const auth=useAuthStore(), ws=useWorkspace(), route=useRoute()
 const events=ref<Incident[]>([]),todos=ref<{instanceCode:string;title:string}[]>([])
-const tabs=['待办','事件','会话'],tab=ref('事件'),drawer=ref('')
+const tabs=['会话','待办','事件'],tab=ref('会话'),drawer=ref('')
 const rows=computed(()=>tab.value==='待办'?events.value.filter(r=>todos.value.some(t=>t.instanceCode===r.instanceCode)):events.value)
 const canLeave=computed(()=>auth.currentUser?.allowedActions.some(a=>['ALL','ACTION_OA_LEAVE'].includes(a)))
 const loading=ref(false),error=ref(''),running=ref(false),typing=ref(false),edited=ref(false),submitting=ref(false)
 const composer=ref<InstanceType<typeof ChatComposer>>(),scroll=ref<HTMLElement>()
-let seq=0
-function blank():Session{return {id:++seq,name:'新会话',messages:[]}}
+function uuid(){
+  // randomUUID is unavailable on intranet HTTP origins.
+  const bytes=crypto.getRandomValues(new Uint8Array(16))
+  bytes[6]=(bytes[6]&15)|64
+  bytes[8]=(bytes[8]&63)|128
+  return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('')
+}
+function blank(projectId?:string|null):Session{return {id:uuid(),name:'新会话',projectId:projectId||null,messages:[],loaded:true}}
 const sessions=ref<Session[]>([blank()]),session=ref<Session>(sessions.value[0])
+const projects=ref<Project[]>([]),historyLoading=ref(false),historyError=ref(''),reading=ref(false)
+const projectName=computed(()=>projects.value.find(p=>p.id===session.value.projectId)?.name)
+const chats=computed(()=>sessions.value.filter(s=>!s.loaded||s.messages.length))
 const entry=computed(()=>session.value.entry)
 const withoutPlans=(value?:Entry)=>value?{...value,plans:[]}:undefined
 const status=(s:string)=>({OPEN:'待派单',DISPATCHING:'已派单',IN_PROGRESS:'处理中',CLOSED:'已完成'} as Record<string,string>)[s]||s
 let controller:AbortController|undefined, listController:AbortController|undefined
+let historyController:AbortController|undefined,readController:AbortController|undefined
+async function loadHistory(){
+  historyController?.abort()
+  const signal=(historyController=new AbortController()).signal
+  historyLoading.value=true
+  historyError.value=''
+  try{
+    const {data}=await http.get('/workspace/history',{params:{scopeId:ws.selected},signal})
+    if(signal.aborted)return
+    projects.value=data.data.projects
+    const local=new Map(sessions.value.map(s=>[s.id,s]))
+    const history:Session[]=data.data.chats.map((chat:Chat)=>{
+      const existing=local.get(chat.id)
+      local.delete(chat.id)
+      return existing ? Object.assign(existing,chat) : {...chat,loaded:false,messages:[]}
+    })
+    sessions.value=[...local.values(),...history]
+    if(session.value.projectId&&!projectName.value)session.value.projectId=null
+  }catch(e){
+    if(!signal.aborted)historyError.value=extractErrorMessage(e,'无法加载会话')
+  }finally{if(!signal.aborted)historyLoading.value=false}
+}
+function removeProject(id:string){
+  projects.value=projects.value.filter(p=>p.id!==id)
+  for(const chat of sessions.value)if(chat.projectId===id)chat.projectId=null
+}
+function renameProject(project:Project){
+  const item=projects.value.find(p=>p.id===project.id)
+  if(item)item.name=project.name
+}
+function updateChat(chat:Chat){
+  const item=sessions.value.find(s=>s.id===chat.id)
+  if(item)Object.assign(item,chat)
+}
+async function openChat(id:string){
+  cancelRead()
+  const target=sessions.value.find(s=>s.id===id)
+  if(!target)return
+  if(!target.loaded){
+    const signal=(readController=new AbortController()).signal
+    reading.value=true
+    try{
+      const {data}=await http.get('/workspace/history/chats/'+id,{params:{scopeId:ws.selected},signal})
+      if(signal.aborted)return
+      target.messages=data.data.map((m:Partial<Message>)=>({...m,id:uuid(),steps:[],busy:false,elapsed:''}))
+      const code=target.messages[target.messages.length-1]?.focusCode
+      if(code){
+        // Recheck current access instead of replaying an old event snapshot.
+        try{target.entry=await queryDetail(code,signal)}
+        catch{if(!signal.aborted)auth.showToast('关联事件已不可用，已恢复会话文字','amber')}
+        if(signal.aborted)return
+      }
+      target.loaded=true
+    }catch(e){
+      if(!signal.aborted)auth.showToast(extractErrorMessage(e,'会话加载失败'),'danger')
+      return
+    }finally{if(!signal.aborted)reading.value=false}
+  }
+  change(target)
+}
+function cancelRead(){readController?.abort();reading.value=false}
+const writes=new WeakMap<Session,Promise<void>>()
+function persist(chat:Session,m:Message){
+  if(!sessions.value.includes(chat)||!ws.selected)return
+  let text=m.text
+  if(m.busy)text='本轮尚未收到完整回复。'
+  else if(m.task)text='协同消息草稿已失效。发送记录可在「我发出的」查看。'
+  else if(m.distribute&&!m.batchId)text='下发表单草稿已失效。'
+  else if(m.receipt&&!m.form)text=[text,m.receipt.detail,m.receipt.receiptNo].filter(Boolean).join('\n')
+  else if(m.action&&!m.receipt)text=[text,'办理草稿已失效。'].filter(Boolean).join('\n')
+  const turn={question:m.question,text,error:m.error,model:m.model,traceId:m.traceId,batchId:m.batchId,
+    attached:!!m.files?.length,chosen:m.chosen,focusCode:chat.entry?.graph.center.instanceCode}
+  const scopeId=ws.selected,token=auth.token
+  m.saveError=undefined
+  // Keep the initial question, answer and any subsequent confirmation in order.
+  const write=async()=>{
+    if(token!==localStorage.getItem('baize_jwt_token')){
+      m.saveError='登录状态已改变'
+      return
+    }
+    try{
+      const body={name:chat.name,projectId:chat.projectId,turn}
+      // Small writes can finish even if the user reloads the page.
+      const keepalive=new Blob([JSON.stringify(body)]).size<60000
+      await http.put('/workspace/history/chats/'+chat.id+'/turns/'+m.id,body,
+        {params:{scopeId},adapter:'fetch',fetchOptions:{keepalive}})
+      m.saveError=undefined
+    }catch(e){m.saveError=extractErrorMessage(e)}
+  }
+  const pending=(writes.get(chat)||Promise.resolve()).then(write)
+  writes.set(chat,pending)
+  return pending
+}
+async function finishDraft(m:Message,result:{text:string;batchId?:string}){
+  Object.assign(m,result)
+  m.task=undefined
+  m.recording=true
+  await persist(session.value,m)
+  m.recording=false
+  void bottom()
+}
 watch([typing,edited,submitting],()=>{ws.dirty=typing.value||edited.value;ws.saving=submitting.value},{flush:'sync'})
 function stop(){controller?.abort();running.value=false}
 function clear(){
-  stop();listController?.abort()
+  stop();listController?.abort();historyController?.abort();cancelRead()
   sessions.value.forEach(s=>s.messages.forEach(m=>m.files?.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url)})))
   sessions.value=[blank()];session.value=sessions.value[0]
-  drawer.value='';events.value=[];todos.value=[];tab.value='事件';error.value=''
+  projects.value=[];historyError.value='';historyLoading.value=false
+  drawer.value='';events.value=[];todos.value=[];tab.value='会话';error.value=''
   typing.value=edited.value=submitting.value=false
 }
-function change(target?:Session){
+function change(target?:Session,projectId?:string|null){
+  cancelRead()
   if(target===session.value){drawer.value='';return}
   if(submitting.value||!ws.mayLeave())return
   stop()
+  if(!session.value.messages.length)sessions.value=sessions.value.filter(s=>s!==session.value)
   if(!target){
-    if(!session.value.messages.length)sessions.value=sessions.value.filter(s=>s!==session.value)
-    sessions.value.unshift(blank());target=sessions.value[0]
+    sessions.value.unshift(blank(projectId));target=sessions.value[0]
   }
+  tab.value='会话'
   session.value=target||session.value
   edited.value=typing.value=false;drawer.value='';void bottom(true)
 }
@@ -261,7 +384,6 @@ async function reload(initial=false){
     todos.value=res.data.data.todos
     auth.handoverCount=todos.value.length
     if(!initial)return
-    tab.value=(todos.value.length||auth.messageCount)?'待办':'事件'
     const command=ws.command
     ws.command=''
     const code=command.startsWith('event:')?command.slice(6):String(route.query.instanceCode||'')
@@ -289,6 +411,7 @@ watch(()=>[ws.epoch,ws.switching,route.query.instanceCode],()=>{
   if(ws.switching||!ws.scope)return
   const target=ws.scopes.find(s=>s.id===route.query.scopeId)
   if(target&&target.id!==ws.selected){ws.select(target.id);return}
+  void loadHistory()
   void reload(true)
 },{immediate:true})
 onBeforeRouteLeave(()=>ws.switching||(!submitting.value&&ws.mayLeave()))
@@ -312,6 +435,7 @@ async function saved(m:Message,receipt:Receipt){
   m.receipt=receipt
   m.pending=undefined
   if(m.form)m.text=receipt.detail+' · '+receipt.receiptNo
+  persist(session.value,m)
   session.value.active=undefined;edited.value=false
   void bottom()
   await reload()
@@ -334,14 +458,15 @@ function choose(m:Message,choice:IntentChoice){
 }
 async function send(question:string,files:Attachment[]=[],target?:Incident,demo?:string,attachmentText?:string,
                     selection?:IntentChoice){
-  if(running.value||submitting.value||!ws.scope)return
+  if(running.value||submitting.value||reading.value||!ws.scope)return
   const current=session.value
   const signal=(controller=new AbortController()).signal
   const started=performance.now()
   running.value=true
   const q=question||(attachmentText?'请提炼附件中的关键信息和待办事项':'查看附件')
-  if(!current.messages.length)current.name=q.slice(0,32)
-  if(!selection)current.messages.push({id:++seq,question:q,busy:true,elapsed:'',steps:[],files,target,
+  if(!current.messages.length)current.name=Array.from(q).slice(0,32).join('')
+  sessions.value=[current,...sessions.value.filter(s=>s!==current)]
+  if(!selection)current.messages.push({id:uuid(),question:q,busy:true,elapsed:'',steps:[],files,target,
     focusCode:target?.instanceCode||entry.value?.graph.center.instanceCode})
   const m=current.messages[current.messages.length-1]
   if(selection){
@@ -350,6 +475,7 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
     m.chosen=selection.label
   }
   const stage=(label:string)=>{if(!signal.aborted)m.steps.push(label)}
+  if(!selection)persist(current,m)
   void bottom()
   try{
     if(!selection && !target && !files.length && auth.hasMenu('events') && q==='下发表单'){
@@ -379,8 +505,8 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
       m.source=context.graph.center
       void bottom(true)
     }
-    stage('正在连接模型服务')
-    const history=current.messages.slice(0,-1).filter(t=>(t.traceId||t.batchId) && t.text && !t.error && !t.files?.length)
+    stage('识别请求')
+    const history=current.messages.slice(0,-1).filter(t=>(t.traceId||t.batchId) && t.text && !t.error && !t.files?.length && !t.attached)
       .slice(-4).map(t=>({question:t.question.slice(0,400),reply:t.text!.slice(0,600),pending:t.pending,batchId:t.batchId}))
     const answer=await consult({
       ...models.params,question:q,scopeId:ws.selected,focusCode:m.focusCode,intent:selection?.intent,
@@ -388,6 +514,10 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
     },signal,stage)
     if(signal.aborted)return
     const {entry:detail,draft,meta,action}=answer
+    if(meta.tool==='MESSAGE'){
+      m.task={recipient:answer.recipient||'',code:'',content:answer.content||''}
+      return
+    }
     m.batchId=answer.batchId
     if(meta.tool==='DISTRIBUTE'){
       m.distribute=true
@@ -434,6 +564,7 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
   }finally{
     m.busy=false;const seconds=(performance.now()-started)/1000
     m.elapsed=seconds<.1?'不到 0.1 秒':seconds.toFixed(1)+' 秒'
+    persist(current,m)
     if(controller?.signal===signal){running.value=false;void bottom(true)}
   }
 }
@@ -443,7 +574,7 @@ function unlinkDraft(s:Session){edited.value=false;s.active=undefined;s.resource
 <style scoped>
 .workbench{container-type:inline-size;display:flex;flex:1;gap:12px;min-height:0;position:relative}
 .inbox,.map,.dialog{display:flex;flex-direction:column;min-height:0;min-width:0}
-.inbox{width:216px;flex-shrink:0}
+.inbox{width:clamp(228px,21%,288px);flex-shrink:0}
 .dialog{flex:1}
 .map{width:320px;flex-shrink:0}
 .active{color:var(--bz-accent);border-bottom:2px solid;font-weight:600}

@@ -63,6 +63,44 @@ class WorkspaceIntegrationTest {
         return json.readTree(stream.lines().reduce((first,last)->last).orElseThrow());
     }
 
+    @Test @Transactional void historySurvivesLoginAndStaysPrivate() throws Exception {
+        String root="/api/workspace/history";
+        String chat=root+"/chats/"+java.util.UUID.randomUUID();
+        String turn=chat+"/turns/"+java.util.UUID.randomUUID();
+        login("EMP_ZHANG");
+        var project=call(post(root+"/projects").param("scopeId",WEST).contentType("application/json")
+                .content("{\"name\":\"排班\"}"),200).at("/data/id").asText();
+        String body=json.writeValueAsString(Map.of("name","早班","projectId",project,
+                "turn",Map.of("question","明天的安排","text","请查排班表","action","ignored")));
+        for(int i=0;i<2;i++) call(put(turn).param("scopeId",WEST).contentType("application/json").content(body),200);
+        login("EMP_LI");
+        assertThat(call(get(root).param("scopeId",WEST),200).toString()).doesNotContain(project);
+        call(get(chat).param("scopeId",WEST),404);
+        call(put(turn).param("scopeId",WEST).contentType("application/json").content(body),404);
+        call(delete(root+"/projects/"+project).param("scopeId",WEST),404);
+        login("EMP_ZHANG");
+        var data=call(get(chat).param("scopeId",WEST),200).path("data");
+        assertThat(data).hasSize(1);
+        assertThat(data.at("/0/text").asText()).isEqualTo("请查排班表");
+        assertThat(data.get(0).has("action")).isFalse();
+        call(put(chat).param("scopeId",WEST).contentType("application/json").content("{\"name\":\"早班安排\"}"),200);
+        assertThat(call(get(root).param("scopeId",WEST),200).at("/data/chats/0/projectId").asText("")).isEmpty();
+        call(put(chat).param("scopeId",WEST).contentType("application/json").content(body),200);
+        call(delete(root+"/projects/"+project).param("scopeId",WEST),200);
+        assertThat(call(get(root).param("scopeId",WEST),200).at("/data/chats/0/projectId").asText("")).isEmpty();
+        assertThat(call(get(chat).param("scopeId",WEST),200).path("data")).hasSize(1);
+    }
+
+    @Test @Transactional void messageRequestOnlyPreparesDraft() throws Exception {
+        login("EMP_ZHANG");
+        var count=jdbc.queryForObject("SELECT count(*) FROM collaboration_task",Long.class);
+        var draft=decide(Map.of("scopeId",WEST,"question","帮我给李师傅发条消息，明天九点开会")).path("data");
+        assertThat(draft.at("/meta/tool").asText()).isEqualTo("MESSAGE");
+        assertThat(draft.path("recipient").asText()).isEqualTo("李师傅");
+        assertThat(draft.path("content").asText()).isEqualTo("明天九点开会");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM collaboration_task",Long.class)).isEqualTo(count);
+    }
+
     @Test void aChoiceResolvesTheSameSymptomToEitherManualOrWorkOrder() throws Exception {
         login("EMP_WANG");
         var target=new ModelRegistry.Target("https://example.test","test","local","local","","p");

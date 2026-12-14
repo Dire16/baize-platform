@@ -54,7 +54,7 @@ export const useWorkspace = defineStore('workspace', () => {
   function select(id:string, entry = '') {
     if (!scopes.value.some(s => s.id === id)) return
     selected.value = id
-    sessionStorage.setItem('bz:scope:' + auth.currentUser?.userCode, id)
+    localStorage.setItem('bz:scope:' + auth.currentUser?.userCode, id)
     dirty.value = false
     command.value = entry
     epoch.value++
@@ -69,7 +69,7 @@ export const useWorkspace = defineStore('workspace', () => {
       const {data} = await http.get<ApiResponse<Scope[]>>('/workspace/scopes')
       if (current !== generation) return
       scopes.value = data.data
-      const saved = sessionStorage.getItem('bz:scope:' + user.userCode)
+      const saved = localStorage.getItem('bz:scope:' + user.userCode)
       const first = scopes.value.find(s => s.id === saved) || scopes.value.find(s => s.depotId === user.depotId) || scopes.value[0]
       if (first) select(first.id)
       else error.value = '暂无可用数据域'
