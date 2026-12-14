@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 端到端集成测试：验证真实账号密码登录、演示模式一键切换、
  * 部门树 CRUD + 子树 ABAC 展开、自定义角色 CRUD、用户全生命周期管理与禁用立即失效。
  */
-@SpringBootTest
+@SpringBootTest(properties="baize.security.demo-quick-switch-enabled=true")
 @AutoConfigureMockMvc
 class IamAuthIntegrationTest {
 

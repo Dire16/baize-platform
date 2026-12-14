@@ -601,11 +601,11 @@
 
             <!-- Fallback Warning Banner (only shown if LLM failed / degraded) -->
             <div
-              v-if="activeExtractMeta && !activeExtractMeta.llmUsed && activeExtractMeta.llmError"
+              v-if="isFallback"
               class="mb-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800 flex items-start gap-2"
             >
-              <span class="font-semibold shrink-0">降级提示：</span>
-              <span class="min-w-0 break-words">{{ activeExtractMeta.llmError }}</span>
+              <span class="font-semibold shrink-0">降级模板，须人工复核后发布</span>
+              <span class="min-w-0 break-words">{{ activeExtractMeta?.llmError || '请逐项核对原始材料、规则和表单。' }}</span>
             </div>
 
             <!-- Concise 1-line Summary + Antigravity/Codex-style Collapsible Reasoning -->
@@ -1117,6 +1117,24 @@
                 </div>
 
                 <div class="space-y-1">
+                  <label class="text-[11.5px] font-medium text-slate-600">规则生效动作</label>
+                  <input class="bz-input w-full h-8 px-2 text-xs" v-model.trim="editableRule.boundActionCode" list="rule-actions" placeholder="输入已启用动作编码或从列表选择" />
+                  <datalist id="rule-actions">
+                    <option v-for="a in draftActions" :key="a.actionCode" :value="a.actionCode">{{ a.actionName }}</option>
+                    <option v-if="activeDraft.industryDomain==='TRANSIT'" value="ACTION_DISPATCH_WORKORDER">公交派单</option>
+                    <option v-if="activeDraft.industryDomain==='TRANSIT'" value="ACTION_REPAIR_FEEDBACK">维修回填</option>
+                  </datalist>
+                  <label class="flex items-center gap-3 text-xs">
+                    执行等级
+                    <select v-model="editableRule.enforcementLevel" class="bz-input h-8 px-2">
+                      <option value="HARD_BLOCK">强制拦截</option>
+                      <option value="WARN_CONFIRM">警告确认</option>
+                    </select>
+                  </label>
+                  <p class="text-xs text-slate-600">公交派单和维修关单按强制拦截规则校验。新增编码会和原规则一起执行，修订原规则请沿用原编码。</p>
+                  <p v-if="editableRule.boundActionCode==='ACTION_DISPATCH_WORKORDER'" class="text-xs text-slate-600">备用车电量字段为 #form.backupVehicleSoc，65% 写作 65。请核对表达式与生效动作。</p>
+                </div>
+                <div class="space-y-1">
                   <label class="text-[11.5px] font-medium text-slate-600">原文条款</label>
                   <textarea
                     v-model="editableRule.originalText"
@@ -1160,27 +1178,49 @@
                       <span class="text-slate-400 shrink-0">{{ hit.depotName }}</span>
                     </div>
                   </div>
-                  <div v-else class="text-[11.5px] text-emerald-700">当前在途单无冲突命中，可安全发布。</div>
+                  <div v-else class="text-[11.5px] text-emerald-700">当前可见在途单未命中。请另用实际表单字段试算边界值。</div>
                 </div>
               </div>
 
-              <div
-                v-if="draftHostedCount > 0"
-                class="bz-card p-3.5 flex items-center justify-between gap-2 bg-emerald-50/40 border-emerald-200 transition"
-                :class="!publishSelection.includeHostedInstances ? 'opacity-60' : ''"
-              >
-                <label class="flex items-center gap-2 text-[12px] text-emerald-900 cursor-pointer select-none">
-                  <input
-                    v-model="publishSelection.includeHostedInstances"
-                    type="checkbox"
-                    class="w-3.5 h-3.5 rounded accent-blue-700 cursor-pointer shrink-0"
-                  />
-                  <span>
-                    <strong>轻托管台账待入库：</strong>已附带 {{ draftHostedCount }} 条清洗通过的表格记录，勾选后发布将同步写入活本体实例库。
-                  </span>
-                </label>
-                <span class="bz-tag bz-tag-status-ok tabular shrink-0">{{ draftHostedCount }} 条</span>
-              </div>
+              <section v-if="draftHostedCount" class="bz-card p-4 space-y-3 text-xs">
+                <p v-if="activeDraft.draftPayload?._hostedImport" class="text-emerald-700">台账已入库，共 {{ draftHostedCount }} 条。重新发布不会重复导入。</p>
+                <template v-else>
+                  <label class="flex gap-2 font-semibold">
+                    <input v-model="publishSelection.includeHostedInstances" type="checkbox" />
+                    导入 {{ sheets.length }} 张工作表的 {{ draftHostedCount }} 条有效记录
+                  </label>
+                  <p>模型仅查看每表前 8 条样例。请逐表核对场站和字段，未映射的列不会写入。</p>
+                  <template v-if="publishSelection.includeHostedInstances">
+                    <article v-for="(binding,i) in sheetBindings" :key="i" class="border-t pt-3 space-y-2">
+                      <strong>{{ sheets[i].name }}（{{ sheets[i].count }} 条）</strong>
+                      <div class="grid md:grid-cols-2 gap-2">
+                        <label>目标本体
+                          <select class="bz-input w-full h-8" v-model="binding.typeCode" @change="matchColumns(binding,i)">
+                            <option value="">选择已勾选的轻托管本体</option>
+                            <option v-for="t in importTypes" :key="t.typeCode" :value="t.typeCode">{{ t.typeName }} ({{ t.typeCode }})</option>
+                          </select>
+                        </label>
+                        <label>目标场站
+                          <select class="bz-input w-full h-8" v-model="binding.depotId">
+                            <option value="">逐行匹配场站，空值按上传人补齐</option>
+                            <option v-for="(label,id) in auth.deptLabelMap" :key="id" :value="id">整表指定为 {{ label }} ({{ id }})</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div class="grid md:grid-cols-2 gap-2">
+                        <label v-for="field in importFields(binding)" :key="fieldKey(field)">
+                          {{ field.label || fieldKey(field) }} {{ field.required ? '（必填）' : '' }}
+                          <select class="bz-input w-full h-8" v-model="binding.columns[fieldKey(field)]">
+                            <option value="">不导入该字段</option>
+                            <option v-for="col in sheets[i].headers" :key="col" :value="col">{{ col }}</option>
+                          </select>
+                        </label>
+                      </div>
+                      <p class="text-amber-700" v-if="unmapped(binding,i).length">未映射列：{{ unmapped(binding,i).join('、') }}</p>
+                    </article>
+                  </template>
+                </template>
+              </section>
 
               <div v-if="draftExperience" class="bz-card p-3.5 space-y-1">
                 <div class="flex items-center justify-between gap-2">
@@ -1490,6 +1530,7 @@ interface LinkTypeDraft {
 
 interface ExtractMeta {
   llmUsed?: boolean
+  ruleFallback?: boolean
   model?: string
   elapsedMs?: number
   totalTokens?: number
@@ -1617,6 +1658,8 @@ const historyStatusFilters: { value: 'ALL' | 'DRAFT' | 'REVIEWED' | 'PUBLISHED';
 ]
 
 const editableRule = reactive({
+  enforcementLevel: 'HARD_BLOCK',
+  boundActionCode: '',
   ruleCode: 'RULE-AUTO-01',
   ruleName: '',
   docRefNo: '',
@@ -1882,6 +1925,33 @@ const linkedActionForSimulation = computed<ActionPreviewInput | null>(() => {
   return draftActions.value[0] || null
 })
 
+const isFallback = computed(() => activeExtractMeta.value?.ruleFallback || activeExtractMeta.value?.llmUsed === false || activeExtractMeta.value?.model === 'deterministic-fallback')
+type SheetBinding = { typeCode: string; depotId:string; columns: Record<string,string> }
+type SheetInfo = { name:string; count:number; headers:string[] }
+const sheetBindings=ref<SheetBinding[]>([])
+const sheets=computed<SheetInfo[]>(()=>{
+  const payload=activeDraft.value?.draftPayload
+  if(Array.isArray(payload?.hostedSheets)) return payload.hostedSheets
+  const rows=payload?.hostedInstances
+  return Array.isArray(rows) && rows.length ? [{ name:'历史台账',count:rows.length,headers:Object.keys(rows[0]) }] : []
+})
+const importTypes=computed(()=>draftObjectTypes.value.filter(t=>t.typeCode && isObjectSelected(t.typeCode)
+  && !['Incident','Asset','WorkOrder','LeaveRequest'].includes(t.typeCode) && (!t.adapterMode || t.adapterMode==='HOSTED_LEDGER')))
+function importFields(binding:SheetBinding) {
+  const fields=importTypes.value.find(t=>t.typeCode===binding.typeCode)?.fieldSchema || []
+  return fields.filter(f=>!excludedFields.get(binding.typeCode)?.has(fieldKey(f)))
+}
+function matchColumns(binding:SheetBinding,i:number) {
+  binding.columns={}
+  for(const field of importFields(binding)){
+    const key=fieldKey(field)
+    binding.columns[key]=sheets.value[i].headers.find(c=>c===key || c===field.label) || ''
+  }
+}
+function unmapped(binding:SheetBinding,i:number) {
+  return sheets.value[i].headers.filter(c=>!importFields(binding).some(f=>binding.columns[fieldKey(f)]===c))
+}
+
 const draftHostedCount = computed(() => {
   const list = activeDraft.value?.draftPayload?.hostedInstances
   return Array.isArray(list) ? list.length : 0
@@ -1993,7 +2063,7 @@ function selectAllPublishItems() {
     .filter(Boolean)
   publishSelection.includeRule = true
   publishSelection.includeSimulation = true
-  publishSelection.includeHostedInstances = true
+  publishSelection.includeHostedInstances = !activeDraft.value?.draftPayload?._hostedImport
 }
 
 function initPublishSelectionFromPayload(payload: Record<string, unknown>) {
@@ -2038,6 +2108,14 @@ function initPublishSelectionFromPayload(payload: Record<string, unknown>) {
     publishSelection.includeSimulation = false
     publishSelection.includeHostedInstances = true
   }
+  if(payload._hostedImport) publishSelection.includeHostedInstances=false
+  sheetBindings.value=sheets.value.map((_,i)=>{
+    const previous=Array.isArray(saved?.sheetBindings) ? saved.sheetBindings[i] : null
+    if(previous?.columns) return previous
+    const binding:SheetBinding={typeCode:importTypes.value.length===1 ? importTypes.value[0].typeCode || '' : '',depotId:'',columns:{}}
+    matchColumns(binding,i)
+    return binding
+  })
 }
 
 function buildPublishSelectionPayload() {
@@ -2048,7 +2126,9 @@ function buildPublishSelectionPayload() {
     actionCodes: [...publishSelection.actionCodes],
     includeRule: publishSelection.includeRule,
     includeSimulation: publishSelection.includeSimulation,
-    includeHostedInstances: publishSelection.includeHostedInstances
+    includeHostedInstances: publishSelection.includeHostedInstances && !activeDraft.value?.draftPayload?._hostedImport,
+    sheetBindings: sheetBindings.value.map(b=>({typeCode:b.typeCode,depotId:b.depotId,
+      columns:Object.fromEntries(importFields(b).map(f=>[fieldKey(f),b.columns[fieldKey(f)]]).filter(pair=>pair[1]))}))
   }
 }
 
@@ -2271,6 +2351,9 @@ function toggleSpeechDictation() {
 function syncJsonTextFromActiveDraft() {
   try {
     const clone = JSON.parse(JSON.stringify(activeDraft.value?.draftPayload || {}))
+    delete clone.hostedSheets
+    delete clone.hostedInstances
+    delete clone._hostedImport
     delete clone._extractMeta
     delete clone._publishSelection
     rawJsonEditorText.value = JSON.stringify(clone, null, 2)
@@ -2292,10 +2375,8 @@ function applyRawJsonChanges() {
       auth.showToast('根节点必须是合法 JSON 对象', 'danger')
       return
     }
-    const prevMeta = activeDraft.value.draftPayload?._extractMeta
-    if (prevMeta && !parsed._extractMeta) {
-      parsed._extractMeta = prevMeta
-    }
+    for(const key of ['_extractMeta','_hostedImport','hostedSheets','hostedInstances'])
+      parsed[key]=activeDraft.value.draftPayload?.[key]
     parsed._publishSelection = buildPublishSelectionPayload()
     activeDraft.value.draftPayload = parsed
     if (typeof parsed.draftTitle === 'string' && parsed.draftTitle.trim()) {
@@ -2313,6 +2394,8 @@ function applyRawJsonChanges() {
 
 function bindRuleFromPayload(payload: Record<string, unknown>, fallbackTitle: string) {
   const rule = (payload?.rule || {}) as Record<string, unknown>
+  editableRule.enforcementLevel = String(rule.enforcementLevel || 'HARD_BLOCK')
+  editableRule.boundActionCode = String(rule.boundActionCode || '')
   editableRule.ruleCode = String(rule.ruleCode || 'RULE-AUTO-01')
   editableRule.ruleName = String(rule.ruleName || fallbackTitle)
   editableRule.docRefNo = String(rule.docRefNo || '')
@@ -2351,13 +2434,6 @@ async function runExtract() {
   }, 1000)
 
   try {
-    const cleanedRows: Record<string, unknown>[] = []
-    for (const mat of uploadedMaterials.value) {
-      if (mat.excelReport?.cleanedRows?.length) {
-        cleanedRows.push(...mat.excelReport.cleanedRows)
-      }
-    }
-
     const token = localStorage.getItem('baize_jwt_token') || ''
     const resp = await fetch('/api/extraction/extract-stream', {
       method: 'POST',
@@ -2380,9 +2456,9 @@ async function runExtract() {
           audioUrl: m.audioUrl,
           durationSeconds: m.durationSeconds,
           extractedText: m.extractedText,
-          transcript: m.transcript
-        })),
-        cleanedRows
+          transcript: m.transcript,
+          excelReport: m.excelReport
+        }))
       }),
       signal: streamAbortController.signal
     })
@@ -2539,6 +2615,8 @@ async function saveDraftEdits(silent = false) {
     payloadCopy._publishSelection = buildPublishSelectionPayload()
     payloadCopy.rule = {
       ...(payloadCopy.rule || {}),
+      enforcementLevel: editableRule.enforcementLevel,
+      boundActionCode: editableRule.boundActionCode,
       ruleCode: editableRule.ruleCode,
       ruleName: editableRule.ruleName,
       docRefNo: editableRule.docRefNo,
@@ -2615,9 +2693,29 @@ async function publishDraft() {
     auth.showToast('请至少勾选一项需要发布的萃取内容', 'amber')
     return
   }
+  const hosting=publishSelection.includeHostedInstances && !activeDraft.value.draftPayload?._hostedImport && draftHostedCount.value>0
+  if(hosting && sheetBindings.value.some(b=>!importFields(b).length ||
+    !importFields(b).some(f=>b.columns[fieldKey(f)]) || importFields(b).some(f=>f.required && !b.columns[fieldKey(f)]))){
+    resultTab.value='rule'
+    auth.showToast('请在规章页逐表选择目标本体并映射必填列','amber')
+    return
+  }
   publishing.value = true
   try {
     await saveDraftEdits(true)
+    const review:string[]=[]
+    let expectedRuleVersion=0
+    if(publishSelection.includeRule && activeDraft.value.draftPayload?.rule){
+      const {data}=await http.get<ApiResponse<Array<{ruleCode:string;ruleVersion:number;boundActionCode:string;spelExpression:string;industryDomain:string;enforcementLevel:string}>>>('/rules',{params:{includeInactive:true}})
+      const prev=data.data.find(r=>r.ruleCode===editableRule.ruleCode.toUpperCase())
+      expectedRuleVersion=prev?.ruleVersion || 0
+      if(prev) review.push('当前版本 v'+prev.ruleVersion+'　'+prev.industryDomain+'　'+prev.enforcementLevel+'　'+prev.boundActionCode+'\n'+prev.spelExpression)
+      review.push('生效版本 v'+(expectedRuleVersion+1)+'　'+activeDraft.value.industryDomain+'　'+editableRule.enforcementLevel+'　'+editableRule.boundActionCode+'\n'+editableRule.ruleCode+'　'+editableRule.spelExpression)
+    }
+    if(expectedRuleVersion) review.push('发布后可在知识库的规章详情中恢复上一版，恢复将生成新版本。')
+    if(hosting) sheetBindings.value.forEach((b,i)=>review.push(sheets.value[i].name+' → '+b.typeCode+'，'+sheets.value[i].count+' 条，'+(auth.deptLabelMap[b.depotId] || '逐行匹配场站')+'，未映射列 '+unmapped(b,i).length+' 个'))
+    if(isFallback.value) review.unshift('当前内容为降级模板。请对照原文核实每项内容，确认即记录人工复核。')
+    if(review.length && !window.confirm(review.join('\n\n')+'\n\n已核实以上内容，确认发布？')) return
     const res = await http.post<ApiResponse<{
       publishedTypes: number
       publishedLinks: number
@@ -2628,14 +2726,14 @@ async function publishDraft() {
       traceId: string
     }>>(
       `/extraction/drafts/${encodeURIComponent(activeDraft.value.draftCode)}/publish`,
-      buildPublishSelectionPayload()
+      { ...buildPublishSelectionPayload(), expectedRuleVersion, fallbackReviewed:isFallback.value }
     )
     const d = res.data.data
     await refreshDrafts()
     const refreshed = dbDrafts.value.find((item) => item.draftCode === activeDraft.value?.draftCode)
     if (refreshed) bindDraftToEditor(refreshed)
     auth.showToast(
-      `已发布所选项：本体 ${d.publishedTypes} / 关系 ${d.publishedLinks} / 表单 ${d.publishedActions} / 规则 ${d.publishedRules} / 沙盘 ${d.publishedSims}`,
+      `已发布所选项：本体 ${d.publishedTypes} / 关系 ${d.publishedLinks} / 表单 ${d.publishedActions} / 规则 ${d.publishedRules} / 沙盘 ${d.publishedSims} / 入库 ${d.publishedInstances} 条`,
       'success'
     )
   } catch (err) {

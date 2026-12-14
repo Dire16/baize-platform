@@ -52,6 +52,7 @@ public class RuleService {
                        r.bound_action_code, r.violation_message, r.status,
                        r.industry_domain, r.target_object_type, r.source_chunk_code,
                        r.rule_version, r.updated_by, r.updated_at,
+                       EXISTS(SELECT 1 FROM rule_revision h WHERE h.rule_id=r.id AND h.version=r.rule_version-1) AS has_previous,
                        k.kb_name, k.security_level,
                        a.action_name
                 FROM rule_definition r
@@ -113,6 +114,7 @@ public class RuleService {
                     row.put("targetObjectType", rs.getString("target_object_type"));
                     row.put("sourceChunkCode", rs.getString("source_chunk_code"));
                     row.put("ruleVersion", rs.getInt("rule_version"));
+                    row.put("hasPrevious", rs.getBoolean("has_previous"));
                     row.put("updatedBy", rs.getString("updated_by"));
                     Timestamp updatedAt = rs.getTimestamp("updated_at");
                     row.put("updatedAt", updatedAt != null ? updatedAt.toInstant().toString() : null);
@@ -129,6 +131,38 @@ public class RuleService {
                 .filter(r -> code.equals(r.get("ruleCode")))
                 .findFirst()
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "未找到强制规章: " + ruleCode));
+    }
+
+    /** Restore an earlier definition as a new version, without erasing intervening decisions. */
+    @Transactional
+    public Map<String,Object> restorePrevious(String code,int expectedVersion,UserContext ctx) {
+        knowledgeBaseService.assertManagePermission(ctx);
+        var rows=jdbcTemplate.queryForList("""
+            SELECT r.id, r.rule_version, h.snapshot->>'spel_expression' AS expression
+            FROM rule_definition r JOIN rule_revision h ON h.rule_id=r.id AND h.version=r.rule_version-1
+            WHERE r.rule_code=? AND r.rule_version=? FOR UPDATE OF r
+            """,code,expectedVersion);
+        if (rows.isEmpty()) throw new BizException(ErrorCode.CONFLICT,"版本已变化或没有可恢复的版本，请刷新后再试");
+        if(!spelRuleEngine.validateSyntax((String)rows.get(0).get("expression")).valid())
+            throw new BizException(ErrorCode.BAD_REQUEST,"历史版本表达式不可用");
+        jdbcTemplate.update("""
+            UPDATE rule_definition r SET (rule_name,kb_id,doc_ref_no,original_text,spel_expression,
+                enforcement_level,bound_action_code,violation_message,status,industry_domain,
+                target_object_type,source_chunk_code,updated_by) =
+                (p.rule_name,p.kb_id,p.doc_ref_no,p.original_text,p.spel_expression,
+                p.enforcement_level,p.bound_action_code,p.violation_message,p.status,p.industry_domain,
+                p.target_object_type,p.source_chunk_code,?)
+            FROM rule_revision h CROSS JOIN LATERAL jsonb_populate_record(NULL::rule_definition,h.snapshot) p
+            WHERE r.id=h.rule_id AND h.version=r.rule_version-1 AND r.rule_code=?
+            """,ctx.getUserCode(),code);
+        jdbcTemplate.update("""
+            UPDATE kb_document_chunk c SET doc_title=r.rule_name,content=r.original_text,
+                doc_ref_no=r.doc_ref_no,kb_id=r.kb_id,updated_at=NOW()
+            FROM rule_definition r WHERE r.rule_code=? AND c.chunk_code='KB-EXT-'||r.rule_code
+            """,code);
+        auditLogService.recordAllowed(ctx,"RULE_MANAGE","RULE:"+code,"恢复规章上一版 "+code,List.of(code),
+                Map.of("fromVersion",expectedVersion,"restoredVersion",expectedVersion-1));
+        return findRuleByCode(code,ctx);
     }
 
     @Transactional

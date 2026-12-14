@@ -122,6 +122,15 @@ public class FourDimPermissionGuard {
         throw new BizException(ErrorCode.PERM_MENU_DENIED, msg, buildAuditMeta(traceId, "模块访问控制", menuCode));
     }
 
+    public void assertConfigWrite(UserContext ctx, String menu) {
+        assertMenuAccess(ctx, menu);
+        if (!ctx.isSodReadonly() && ctx.hasRole("CONFIG_ADMIN")) return;
+        var error = ctx.isSodReadonly() ? ErrorCode.PERM_SOD_VIOLATION : ErrorCode.PERM_ACTION_DENIED;
+        String message = "仅可写的配置管理员可以直接维护配置和台账";
+        String trace = auditLogService.recordIntercept(ctx,error.getCode(),"CONFIG:"+menu,message,Map.of());
+        throw new BizException(error,message,buildAuditMeta(trace,"配置写权限",menu));
+    }
+
     private Map<String, Object> buildAuditMeta(String traceId, String dimension, String target) {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("traceId", traceId);

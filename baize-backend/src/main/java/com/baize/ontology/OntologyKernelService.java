@@ -250,6 +250,24 @@ public class OntologyKernelService {
         return result;
     }
 
+    // Raw maintenance is for passive, locally hosted ledgers only. Business transitions go through actions.
+    public void checkDirectWrite(String code, Map<String,Object> input, UserContext ctx) {
+        var record = code == null ? null : hostedLedgerAdapter.findByCode(code, ctx, true);
+        String type = record == null ? strOr(input.get("objectTypeCode"),"Incident") : record.getObjectTypeCode();
+        String domain = record == null ? strOr(input.get("industryDomain"),"TRANSIT") : record.getIndustryDomain();
+        if (Set.of("Incident","Asset","LeaveRequest","WorkOrder").contains(type)
+                || !Collections.disjoint(input.keySet(), Set.of("ownerId","externalRefNo","status","instanceCode"))
+                || record != null && (!"OPEN".equals(record.getStatus()) || !"HOSTED_LEDGER".equals(record.getSourceMode()))
+                || !com.baize.agent.WorkspaceService.canReadDomain(ctx,domain)
+                || !Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM onto_object_type t WHERE type_code=? AND status='ACTIVE'
+                    AND industry_domain IN (?, 'GENERAL') AND adapter_mode='HOSTED_LEDGER'
+                    AND NOT EXISTS(SELECT 1 FROM action_definition a WHERE a.target_object_type=t.type_code))
+                    """,Boolean.class,type,domain))) {
+            throw new BizException(ErrorCode.PERM_ACTION_DENIED,"业务对象或状态变更须通过对应的办理动作提交");
+        }
+    }
+
     @Transactional
     public OntoObjectRecord createInstance(Map<String, Object> payload, UserContext ctx) {
         String objectTypeCode = strOr(payload.get("objectTypeCode"), "Incident");
@@ -335,10 +353,12 @@ public class OntologyKernelService {
         List<OntoObjectRecord> relatedAssets = hostedLedgerAdapter.query(
                 "Asset", Map.of("depotId", center.getDepotId(), "industryDomain", center.getIndustryDomain()), ctx);
         for (OntoObjectRecord asset : relatedAssets) {
-            nodes.add(graphNode(asset.getInstanceCode(), "Asset",
+            var assetNode=graphNode(asset.getInstanceCode(), "Asset",
                     strOr(asset.getProperties().get("assetCode"), asset.getInstanceCode()),
                     asset.getTitle() + " · " + strOr(asset.getProperties().get("socOrPressure"), ""),
-                    asset.getStatus(), "asset"));
+                    asset.getStatus(), "asset");
+            assetNode.put("soc",asset.getProperties().get("socOrPressure"));
+            nodes.add(assetNode);
             edges.add(graphEdge(center.getInstanceCode(), asset.getInstanceCode(), "同场站可调度资源"));
         }
 
@@ -356,7 +376,7 @@ public class OntologyKernelService {
         // 节点 5：绑定的强制规章 ⚖️ RULES
         List<Map<String, Object>> rules = jdbcTemplate.query(
                 """
-                SELECT rule_code, rule_name, doc_ref_no, enforcement_level, bound_action_code, kb_id
+                SELECT rule_code, rule_name, doc_ref_no, enforcement_level, bound_action_code, kb_id, rule_version, original_text
                 FROM rule_definition
                 WHERE status = 'ACTIVE' AND industry_domain IN (?, 'GENERAL')
                   AND (target_object_type = ? OR target_object_type IS NULL)
@@ -366,7 +386,7 @@ public class OntologyKernelService {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("kbId", rs.getString("kb_id"));
                     m.put("ruleCode", rs.getString("rule_code"));
-                    m.put("ruleName", rs.getString("rule_name"));
+                    m.put("ruleName", rs.getString("rule_name")+" v"+rs.getInt("rule_version")+" · "+rs.getString("original_text"));
                     m.put("docRefNo", rs.getString("doc_ref_no"));
                     m.put("enforcementLevel", rs.getString("enforcement_level"));
                     m.put("boundActionCode", rs.getString("bound_action_code"));
@@ -442,6 +462,13 @@ public class OntologyKernelService {
     public Map<String, Object> createExperience(Map<String, Object> payload, UserContext ctx) {
         String linkCode = "EXP-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         String sourceCode = requireStr(payload, "sourceInstanceCode", "关联实例编码不能为空");
+        var source = hostedLedgerAdapter.findByCode(sourceCode, ctx, true);
+        if (ctx.isSodReadonly() || !source.getAuthorizedActions().contains("ACTION_EXP_SAVE")
+                || !ctx.getUserCode().equals(source.getOwnerId())
+                || !(ctx.hasAllScope(ctx.getAllowedActions()) || ctx.getAllowedActions().contains("ACTION_EXP_SAVE")))
+            throw new BizException(ErrorCode.PERM_ACTION_DENIED,"只能为本人负责且已授权的工单保存经验");
+        if (payload.get("targetInstanceCode") != null)
+            hostedLedgerAdapter.findByCode(payload.get("targetInstanceCode").toString(),ctx,true);
         String title = requireStr(payload, "experienceTitle", "经验标题不能为空");
         String content = requireStr(payload, "experienceContent", "经验内容不能为空");
         int savedMinutes = payload.get("savedMinutes") instanceof Number n ? n.intValue() : 60;

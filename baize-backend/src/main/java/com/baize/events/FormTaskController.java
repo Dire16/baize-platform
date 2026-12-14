@@ -101,7 +101,7 @@ public class FormTaskController {
         var answers=WorkspaceForm.validate(template.action(),values);
         if(answers.isEmpty())throw new BizException(ErrorCode.BAD_REQUEST,"请至少填写一项");
         answers.putAll(task.automatic);
-        var rules=actions.checkFormRules(template.rules(),answers,ctx);
+        var rules=actions.checkCollectionRules(template.actionCode(),template.rules(),answers,ctx);
         int changed=db.update("""
                 UPDATE collaboration_task SET form_answers=?::jsonb,started_at=NOW(),completed_at=NOW(),result='已提交填报'
                 WHERE task_code=? AND form_batch IS NOT NULL AND recipient_code=? AND completed_at IS NULL

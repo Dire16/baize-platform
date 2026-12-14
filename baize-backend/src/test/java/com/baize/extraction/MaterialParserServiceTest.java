@@ -127,7 +127,10 @@ class MaterialParserServiceTest {
         assertThat(res.get("durationSeconds")).isEqualTo(2);
         String materialId = String.valueOf(res.get("materialId"));
 
-        MaterialParserService.StoredMaterialFile loaded = parserService.loadStoredMaterial(materialId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                parserService.loadStoredMaterial(materialId, UserContext.builder().userCode("another").build()))
+                .isInstanceOf(com.baize.common.BizException.class);
+        MaterialParserService.StoredMaterialFile loaded = parserService.loadStoredMaterial(materialId, mockCtx);
         assertThat(loaded.mimeType()).isEqualTo("audio/wav");
         assertThat(loaded.bytes()).hasSize(wavBytes.length);
     }
@@ -150,5 +153,26 @@ class MaterialParserServiceTest {
         buf.put("data".getBytes(StandardCharsets.US_ASCII));
         buf.putInt(dataSize);
         return buf.array();
+    }
+    @Test void csvKeepsAllRowsAndQuotedValues() {
+        var body=new StringBuilder("编号,备注\n");
+        for(int i=0;i<51;i++) body.append(i).append(",\"一,二\n三\"\n");
+        var result=parserService.inspectExcelBytes("items.csv",body.toString().getBytes(StandardCharsets.UTF_8),mockCtx);
+        assertThat((java.util.List<?>)result.get("cleanedRows")).hasSize(51);
+        assertThat(result.get("validRows")).isEqualTo(51);
+    }
+
+    @Test void workbookRetainsSheetBoundariesAndCounts() throws Exception {
+        try(var wb=new org.apache.poi.xssf.usermodel.XSSFWorkbook();var out=new ByteArrayOutputStream()){
+            for(String name:java.util.List.of("车辆","班组")){
+                var sheet=wb.createSheet(name);
+                sheet.createRow(0).createCell(0).setCellValue("编号");
+                for(int i=1;i<=51;i++) sheet.createRow(i).createCell(0).setCellValue(i);
+            }
+            wb.write(out);
+            var result=parserService.inspectExcelBytes("清单.xlsx",out.toByteArray(),mockCtx);
+            assertThat(result.get("validRows")).isEqualTo(102);
+            assertThat((java.util.List<?>)result.get("sheets")).hasSize(2);
+        }
     }
 }

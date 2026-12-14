@@ -36,7 +36,7 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final AuditLogService auditLogService;
 
-    @Value("${baize.security.demo-quick-switch-enabled:true}")
+    @Value("${baize.security.demo-quick-switch-enabled:false}")
     private boolean demoQuickSwitchEnabled;
 
     @Value("${baize.security.max-login-failures:5}")

@@ -31,6 +31,17 @@ class SystemDomainAndStudioIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void defaultConfigurationRequiresPasswordLogin() throws Exception {
+        mockMvc.perform(get("/api/auth/config")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.demoQuickSwitchEnabled").value(false));
+        mockMvc.perform(get("/api/auth/preset-roles")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(post("/api/auth/switch-role").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userCode\":\"EMP_ZHAO\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("DEMO_SWITCH_DISABLED"));
+    }
+
+    @Test
     void industryDomainAndStudioCreateLifecycle() throws Exception {
         String testDomain = "ENERGY_TEST_99";
         String testAction = "ACTION_TEST_FORM_99";

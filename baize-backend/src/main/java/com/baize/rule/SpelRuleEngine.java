@@ -219,7 +219,7 @@ public class SpelRuleEngine {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 """
                 SELECT instance_code, object_type_code, industry_domain, title, status, severity,
-                       depot_id, depot_name, properties::text AS props
+                       depot_id, depot_name, owner_id, properties::text AS props
                 FROM onto_object_instance
                 WHERE object_type_code = 'Incident'
                   AND status IN ('OPEN', 'DISPATCHING', 'PENDING')
@@ -236,6 +236,10 @@ public class SpelRuleEngine {
                     && !"GENERAL".equalsIgnoreCase(industryDomain) && !industryDomain.equalsIgnoreCase(domain)) {
                 continue;
             }
+            if (ctx != null && !ctx.hasAllScope(ctx.getAllowedDepotIds())
+                    && !ctx.getAllowedDepotIds().contains(r.get("depot_id"))) continue;
+            if (ctx != null && "OWNER_ONLY".equals(ctx.getRowScopeMode())
+                    && !Objects.equals(ctx.getUserCode(),r.get("owner_id"))) continue;
             scanned++;
             Map<String, Object> props = parseMap((String) r.get("props"));
             Map<String, Object> enriched = enrichNumericSignals(r, props);

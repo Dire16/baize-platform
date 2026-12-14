@@ -503,6 +503,7 @@ public class WorkspaceDecisionService {
                 evidence.put("instanceCode",code);
                 evidence.put("status",entry.at("/graph/center/status").asText());
                 evidence.put("plans",entry.path("plans"));
+                if(entry.hasNonNull("ruleFingerprint")) evidence.put("ruleFingerprint",entry.get("ruleFingerprint").asText());
                 evidence.put("draft",draft);
                 for (var node:entry.at("/graph/nodes"))
                     if ("rule".equals(field(node,"category"))) rules.add(field(node,"id"));

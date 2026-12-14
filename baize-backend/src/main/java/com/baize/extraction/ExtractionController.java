@@ -1,6 +1,7 @@
 package com.baize.extraction;
 
 import com.baize.common.ApiResponse;
+import com.baize.common.ErrorCode;
 import com.baize.common.BizException;
 import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContext;
@@ -34,10 +35,15 @@ public class ExtractionController {
     private final FourDimPermissionGuard permissionGuard;
     private final ObjectMapper objectMapper;
 
+    private void requireExtraction(UserContext ctx) {
+        permissionGuard.assertMenuAccess(ctx, "extraction");
+        if (ctx.isSodReadonly()) throw new BizException(ErrorCode.PERM_SOD_VIOLATION, "只读岗位不可管理萃取素材");
+    }
+
     @GetMapping("/presets")
     public ApiResponse<List<Map<String, Object>>> presets() {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.listPresets());
     }
 
@@ -47,7 +53,7 @@ public class ExtractionController {
     @PostMapping("/upload-material")
     public ApiResponse<Map<String, Object>> uploadMaterial(@RequestParam("file") MultipartFile file) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.parseUploadedMaterial(file, ctx));
     }
 
@@ -57,8 +63,8 @@ public class ExtractionController {
     @GetMapping("/materials/{materialId}")
     public ResponseEntity<byte[]> downloadMaterial(@PathVariable String materialId) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
-        MaterialParserService.StoredMaterialFile stored = extractionService.loadStoredMaterial(materialId);
+        requireExtraction(ctx);
+        MaterialParserService.StoredMaterialFile stored = extractionService.loadStoredMaterial(materialId, ctx);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(stored.mimeType()))
                 .cacheControl(CacheControl.noCache())
@@ -68,14 +74,14 @@ public class ExtractionController {
     @PostMapping("/upload-excel")
     public ApiResponse<Map<String, Object>> uploadExcel(@RequestParam("file") MultipartFile file) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.inspectUploadedExcel(file, ctx));
     }
 
     @PostMapping("/extract")
     public ApiResponse<Map<String, Object>> extract(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.extractFourInOneDraft(body, ctx));
     }
 
@@ -85,7 +91,7 @@ public class ExtractionController {
     @PostMapping(value = "/extract-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public void extractStream(@RequestBody Map<String, Object> body, HttpServletResponse response) throws IOException {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
 
         response.setStatus(HttpServletResponse.SC_OK);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
@@ -120,8 +126,8 @@ public class ExtractionController {
     public ApiResponse<List<Map<String, Object>>> listDrafts(
             @RequestParam(value = "industryDomain", required = false) String industryDomain) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
-        return ApiResponse.ok(extractionService.listDrafts(industryDomain));
+        requireExtraction(ctx);
+        return ApiResponse.ok(extractionService.listDrafts(industryDomain, ctx));
     }
 
     @PutMapping("/drafts/{draftCode}")
@@ -129,14 +135,14 @@ public class ExtractionController {
             @PathVariable String draftCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.updateDraft(draftCode, body, ctx));
     }
 
     @DeleteMapping("/drafts/{draftCode}")
     public ApiResponse<Map<String, Object>> deleteDraft(@PathVariable String draftCode) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         return ApiResponse.ok(extractionService.deleteDraft(draftCode, ctx));
     }
 
@@ -145,7 +151,7 @@ public class ExtractionController {
             @PathVariable String draftCode,
             @RequestBody(required = false) Map<String, String> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
         String overrideSpel = body != null ? body.get("spelExpression") : null;
         return ApiResponse.ok(extractionService.runImpactScan(draftCode, overrideSpel, ctx));
     }
@@ -155,7 +161,8 @@ public class ExtractionController {
             @PathVariable String draftCode,
             @RequestBody(required = false) Map<String, Object> selection) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "extraction");
+        requireExtraction(ctx);
+        permissionGuard.assertConfigWrite(ctx, "extraction");
         return ApiResponse.ok(extractionService.publishDraft(draftCode, selection, ctx));
     }
 }

@@ -62,6 +62,11 @@ public class RuleController {
         return ApiResponse.ok(ruleService.toggleStatus(ruleCode, target, ctx));
     }
 
+    @PostMapping("/{ruleCode}/restore/{version}")
+    public ApiResponse<?> restore(@PathVariable String ruleCode,@PathVariable int version) {
+        return ApiResponse.ok(ruleService.restorePrevious(ruleCode,version,UserContextHolder.require()));
+    }
+
     @DeleteMapping("/{ruleCode}")
     public ApiResponse<Map<String, Object>> deleteRule(@PathVariable String ruleCode) {
         UserContext ctx = UserContextHolder.require();

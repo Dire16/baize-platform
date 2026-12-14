@@ -84,7 +84,7 @@ export const useAuthStore = defineStore('auth', () => {
   const presetRoles = ref<UserContext[]>([])
   const currentUser = ref<UserContext | null>(null)
   const token = ref<string>(localStorage.getItem('baize_jwt_token') || '')
-  const demoQuickSwitchEnabled = ref<boolean>(true)
+  const demoQuickSwitchEnabled = ref<boolean>(false)
   const sessionInitialized = ref<boolean>(false)
   const deptLabelMap = ref<Record<string, string>>({ ...DEFAULT_DEPT_LABEL_MAP })
   const industryDomains = ref<IndustryDomainOption[]>([...DEFAULT_INDUSTRY_DOMAINS])
@@ -250,7 +250,7 @@ export const useAuthStore = defineStore('auth', () => {
       try {
         try {
           const cfgRes = await http.get<ApiResponse<{ demoQuickSwitchEnabled: boolean }>>('/auth/config')
-          demoQuickSwitchEnabled.value = cfgRes.data.data?.demoQuickSwitchEnabled ?? true
+          demoQuickSwitchEnabled.value = cfgRes.data.data?.demoQuickSwitchEnabled ?? false
           backendReady.value = true
         } catch {
           backendReady.value = false

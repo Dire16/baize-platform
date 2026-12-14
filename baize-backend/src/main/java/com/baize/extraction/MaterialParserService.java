@@ -1,6 +1,7 @@
 package com.baize.extraction;
 
-import com.alibaba.excel.EasyExcel;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import com.baize.common.BizException;
 import com.baize.common.ErrorCode;
 import com.baize.security.UserContext;
@@ -43,7 +44,7 @@ import java.util.regex.Pattern;
 /**
  * 萃取工作台多模态素材解析服务：
  * - 录音文件 (.mp3/.wav/.m4a/.ogg/.webm/.aac/.flac)：本地落盘归档、元数据提取、可选 ASR 语音转写；
- * - 表格台账 (.xlsx/.xls/.csv)：EasyExcel 真实解析、脏数据体检与样例行提炼；
+ * - 表格台账 (.xlsx/.xls/.csv)：工作簿逐表解析、脏数据体检与样例行提炼；
  * - 业务文档 (.pdf/.docx/.txt/.md/.json/.sql/.xml/.yml)：PDFBox / Apache POI / 编码自适应全文抽取。
  */
 @Slf4j
@@ -89,7 +90,7 @@ public class MaterialParserService {
         }
 
         if (AUDIO_EXTS.contains(ext)) {
-            return handleAudioMaterial(materialId, originalName, ext, file.getContentType(), bytes);
+            return handleAudioMaterial(materialId, originalName, ext, file.getContentType(), bytes, ctx);
         }
         if (SHEET_EXTS.contains(ext)) {
             return handleSpreadsheetMaterial(materialId, originalName, ext, bytes, ctx);
@@ -113,37 +114,59 @@ public class MaterialParserService {
      * 兼容既有 /upload-excel 接口并供多模态上传复用。
      */
     public Map<String, Object> inspectExcelBytes(String fileName, byte[] bytes, UserContext ctx) {
-        String lower = fileName.toLowerCase(Locale.ROOT);
-        List<Map<Integer, String>> rawRows = new ArrayList<>();
-        try {
-            if (lower.endsWith(".csv")) {
-                String decoded = decodeTextWithFallback(bytes);
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        new ByteArrayInputStream(decoded.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        if (rawRows.isEmpty() && line.startsWith("\uFEFF")) {
-                            line = line.substring(1);
-                        }
-                        String[] parts = line.split(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", -1);
-                        Map<Integer, String> rowMap = new LinkedHashMap<>();
-                        for (int i = 0; i < parts.length; i++) {
-                            rowMap.put(i, parts[i].replaceAll("^\"|\"$", "").trim());
-                        }
-                        rawRows.add(rowMap);
-                    }
+        if (fileName.toLowerCase(Locale.ROOT).endsWith(".csv"))
+            return inspectRows(fileName, csvRows(decodeTextWithFallback(bytes)), ctx);
+        List<Map<String,Object>> sheets = new ArrayList<>();
+        try (var book = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
+            var format = new DataFormatter(Locale.CHINA);
+            format.setUseCachedValuesForFormulaCells(true);
+            for (var sheet : book) {
+                if (sheet.getPhysicalNumberOfRows() == 0) continue;
+                List<Map<Integer,String>> raw = new ArrayList<>();
+                for (var row : sheet) {
+                    var values = new LinkedHashMap<Integer,String>();
+                    for (var cell : row) values.put(cell.getColumnIndex(),format.formatCellValue(cell).strip());
+                    raw.add(values);
                 }
-            } else {
-                List<Map<Integer, String>> read = EasyExcel.read(new ByteArrayInputStream(bytes))
-                        .headRowNumber(0).sheet().doReadSync();
-                if (read != null) {
-                    rawRows.addAll(read);
-                }
+                sheets.add(inspectRows(fileName+" / "+sheet.getSheetName(),raw,ctx));
             }
-        } catch (Exception e) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "表格解析失败，请确认是有效的 .xlsx/.xls/.csv 文件: " + e.getMessage());
-        }
+        } catch (BizException e) { throw e; }
+        catch (Exception e) { throw new BizException(ErrorCode.BAD_REQUEST,"工作簿无法读取，请检查文件格式和加密状态"); }
+        if (sheets.isEmpty()) throw new BizException(ErrorCode.BAD_REQUEST,"上传的表格文件内容为空");
+        if (sheets.size()==1) return sheets.get(0);
+        var report = new LinkedHashMap<String,Object>();
+        report.put("fileName",fileName);
+        report.put("sheets",sheets);
+        for (String key : List.of("validRows","totalDataRows","blankRowCount","duplicateCount","formatWarningCount","autoFilledDepotCount"))
+            report.put(key,sheets.stream().mapToInt(x->(int)x.get(key)).sum());
+        report.put("issues",sheets.stream().flatMap(x->((List<?>)x.get("issues")).stream().map(i->x.get("fileName")+" "+i)).toList());
+        report.put("schemaSummary",fileName+" · "+sheets.size()+" 张工作表，"+report.get("validRows")+" 条有效记录");
+        return report;
+    }
 
+    private List<Map<Integer,String>> csvRows(String decoded) {
+        String text = decoded.replaceFirst("^\uFEFF","").replace("\r\n","\n").replace('\r','\n');
+        List<Map<Integer,String>> rows=new ArrayList<>();
+        Map<Integer,String> row=new LinkedHashMap<>();
+        var field=new StringBuilder();
+        boolean quoted=false;
+        for(int i=0;i<text.length();i++){
+            char ch=text.charAt(i);
+            if(ch=='"' && (quoted || field.isEmpty())){
+                if(quoted && i+1<text.length() && text.charAt(i+1)=='"'){ field.append('"'); i++; }
+                else quoted=!quoted;
+            } else if(!quoted && (ch==',' || ch=='\n')){
+                row.put(row.size(),field.toString().strip());
+                field.setLength(0);
+                if(ch=='\n'){rows.add(row);row=new LinkedHashMap<>();}
+            } else field.append(ch);
+        }
+        if(quoted) throw new BizException(ErrorCode.BAD_REQUEST,"CSV 引号未闭合，请检查数据");
+        if(!text.isEmpty() && !text.endsWith("\n")){row.put(row.size(),field.toString().strip()); rows.add(row);}
+        return rows;
+    }
+
+    private Map<String,Object> inspectRows(String fileName, List<Map<Integer,String>> rawRows, UserContext ctx) {
         if (rawRows.isEmpty()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "上传的表格文件内容为空");
         }
@@ -156,6 +179,8 @@ public class MaterialParserService {
             headers.add(h == null || h.isBlank() ? "列" + (c + 1) : h.trim());
         }
 
+        if (new HashSet<>(headers).size() != headers.size())
+            throw new BizException(ErrorCode.BAD_REQUEST,"表头存在重复列名，请先修正，避免覆盖数据");
         int blankRowCount = 0;
         int duplicateCount = 0;
         int autoFilledDepotCount = 0;
@@ -172,6 +197,8 @@ public class MaterialParserService {
                 issues.add("第 " + (i + 1) + " 行：空行（已自动清理）");
                 continue;
             }
+            if (row.entrySet().stream().anyMatch(c->c.getKey()>=headers.size() && !c.getValue().isBlank()))
+                throw new BizException(ErrorCode.BAD_REQUEST,fileName+" 第 "+(i+1)+" 行超出表头列数");
             Map<String, Object> record = new LinkedHashMap<>();
             for (int c = 0; c < headers.size(); c++) {
                 String val = row.get(c);
@@ -181,7 +208,7 @@ public class MaterialParserService {
             String primaryKey = String.valueOf(record.values().iterator().next()).trim();
             if (!primaryKey.isEmpty() && !seenKeys.add(primaryKey)) {
                 duplicateCount++;
-                issues.add("第 " + (i + 1) + " 行：主键 [" + primaryKey + "] 重复（已标红合并去重）");
+                issues.add("第 " + (i + 1) + " 行：首列值 [" + primaryKey + "] 重复（保留首条，已跳过本行）");
                 continue;
             }
             if (!headers.isEmpty() && (headers.get(0).contains("车牌") || headers.get(0).toLowerCase(Locale.ROOT).contains("plate"))
@@ -215,7 +242,7 @@ public class MaterialParserService {
         report.put("formatWarningCount", formatWarningCount);
         report.put("autoFilledDepotCount", autoFilledDepotCount);
         report.put("issues", issues);
-        report.put("cleanedRows", cleanedRows.stream().limit(50).toList());
+        report.put("cleanedRows", cleanedRows);
         report.put("schemaSummary", "表格[" + fileName + "](" + String.join(", ", headers) + ") · 有效行 " + cleanedRows.size() + " 条");
         return report;
     }
@@ -223,11 +250,11 @@ public class MaterialParserService {
     /**
      * 读取已落盘的音频/原始素材文件用于回放。
      */
-    public StoredMaterialFile loadStoredMaterial(String materialId) {
+    public StoredMaterialFile loadStoredMaterial(String materialId, UserContext ctx) {
         if (materialId == null || !SAFE_ID_PATTERN.matcher(materialId).matches()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "非法的素材标识");
         }
-        Path dir = resolveUploadDir();
+        Path dir = userUploadDir(ctx);
         if (!Files.exists(dir)) {
             throw new BizException(ErrorCode.NOT_FOUND, "未找到素材文件: " + materialId);
         }
@@ -247,8 +274,8 @@ public class MaterialParserService {
     }
 
     private Map<String, Object> handleAudioMaterial(
-            String materialId, String fileName, String ext, String contentType, byte[] bytes) {
-        Path saved = saveToUploadDir(materialId, ext, bytes);
+            String materialId, String fileName, String ext, String contentType, byte[] bytes, UserContext ctx) {
+        Path saved = saveToUploadDir(materialId, ext, bytes, ctx);
         Integer durationSec = "wav".equals(ext) ? estimateWavDurationSeconds(bytes) : null;
 
         String transcript = "";
@@ -282,22 +309,14 @@ public class MaterialParserService {
     private Map<String, Object> handleSpreadsheetMaterial(
             String materialId, String fileName, String ext, byte[] bytes, UserContext ctx) {
         Map<String, Object> excelReport = inspectExcelBytes(fileName, bytes, ctx);
-        @SuppressWarnings("unchecked")
-        List<String> headers = excelReport.get("headers") instanceof List<?> l ? (List<String>) l : List.of();
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> cleanedRows = excelReport.get("cleanedRows") instanceof List<?> l
-                ? (List<Map<String, Object>>) l : List.of();
-
         StringBuilder sb = new StringBuilder();
-        sb.append("表格文件名：").append(fileName).append("\n");
-        sb.append("表头字段：").append(String.join("、", headers)).append("\n");
-        sb.append("有效记录数：").append(excelReport.get("validRows")).append(" / 总行数 ").append(excelReport.get("totalDataRows")).append("\n");
-        int sampleCount = Math.min(8, cleanedRows.size());
-        if (sampleCount > 0) {
-            sb.append("样例数据（前 ").append(sampleCount).append(" 行）：\n");
-            for (int i = 0; i < sampleCount; i++) {
-                sb.append("  ").append(i + 1).append(". ").append(cleanedRows.get(i)).append("\n");
-            }
+        var reports = excelReport.get("sheets") instanceof List<?> sheets ? sheets : List.of(excelReport);
+        for (var report : reports) {
+            var sheet = (Map<?,?>)report;
+            var rows = (List<?>)sheet.get("cleanedRows");
+            int count = Math.min(8,rows.size());
+            sb.append(sheet.get("schemaSummary")).append("，样例数据（前 ").append(count).append(" 行）：\n");
+            for(int i=0;i<count;i++) sb.append(rows.get(i)).append("\n");
         }
         String text = truncateText(sb.toString().trim());
 
@@ -424,9 +443,9 @@ public class MaterialParserService {
         return Optional.empty();
     }
 
-    private Path saveToUploadDir(String materialId, String ext, byte[] bytes) {
+    private Path saveToUploadDir(String materialId, String ext, byte[] bytes, UserContext ctx) {
         try {
-            Path dir = resolveUploadDir();
+            Path dir = userUploadDir(ctx);
             Files.createDirectories(dir);
             Path target = dir.resolve(materialId + "." + ext);
             Files.write(target, bytes);
@@ -434,6 +453,11 @@ public class MaterialParserService {
         } catch (IOException e) {
             throw new BizException(ErrorCode.INTERNAL_ERROR, "保存上传素材失败: " + e.getMessage());
         }
+    }
+
+    private Path userUploadDir(UserContext ctx) {
+        if (ctx == null || ctx.getUserCode() == null) throw new BizException(ErrorCode.BAD_REQUEST, "缺少素材归属人");
+        return resolveUploadDir().resolve(UUID.nameUUIDFromBytes(ctx.getUserCode().getBytes(StandardCharsets.UTF_8)).toString());
     }
 
     private Path resolveUploadDir() {

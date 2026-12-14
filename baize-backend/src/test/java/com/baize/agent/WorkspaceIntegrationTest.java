@@ -265,9 +265,13 @@ class WorkspaceIntegrationTest {
         kernel.upsertActionDefinition(action,Map.of("actionName","新版培训表","targetObjectType","TrainingInterest",
                 "formSchema",Map.of("fields",java.util.List.of(Map.of("name","other")))),admin);
         formPost("send",request,409);
+        String path=testDraft("EMP_ZHAO",Map.of("rule",Map.of("ruleCode","RULE-P0-TRAINING",
+                "ruleName","培训内容验收","spelExpression","#form.topic == '待定'","boundActionCode",action)));
+        publish(path,Map.of("includeRule",true),200);
         login("EMP_ZHANG");
         String code=jdbc.queryForObject("SELECT task_code FROM collaboration_task WHERE content='培训意向表' AND recipient_code='EMP_ZHANG'",String.class);
         formPost(code+"/submit",Map.of("other","越界"),400);
+        formPost(code+"/submit",Map.of("topic","待定"),422);
         formPost(code+"/submit",Map.of("topic","项目管理"),200);
     }
 
@@ -572,6 +576,176 @@ class WorkspaceIntegrationTest {
         } finally {
             server.stop(0);
             props.remove("test-connector");
+        }
+    }
+    private String testDraft(String owner,Map<String,?> payload) throws Exception {
+        String code="P0-"+java.util.UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO extraction_draft(draft_code,draft_title,industry_domain,source_materials,draft_payload,status,created_by)
+            VALUES (?, 'P0 验收','TRANSIT','[]',?::jsonb,'DRAFT',?)
+            """,code,json.writeValueAsString(payload),owner);
+        return "/api/extraction/drafts/"+code;
+    }
+
+    private JsonNode publish(String path,Map<String,?> selection,int expected) throws Exception {
+        return call(post(path+"/publish").contentType("application/json")
+                .content(json.writeValueAsBytes(selection)),expected);
+    }
+
+    @Test @Transactional void directWritesCannotChangeOrdersAndDraftsArePrivate() throws Exception {
+        for(String role:java.util.List.of("EMP_WANG","EMP_ZHANG","EMP_ZHAO")){
+            login(role);
+            call(put("/api/ontology/instances/INC-WEST-2026-001").contentType("application/json")
+                    .content("{\"status\":\"CLOSED\"}"),403);
+            call(post("/api/ontology/instances").contentType("application/json")
+                    .content("{\"title\":\"不可直接创建工单\"}"),403);
+        }
+        String other=testDraft("EMP_LI",Map.of("summary","他人未发布的资料"));
+        assertThat(call(get("/api/extraction/drafts"),200).toString()).doesNotContain("他人未发布的资料");
+        call(put(other).contentType("application/json").content("{}"),404);
+        call(post(other+"/impact-scan"),404);
+        publish(other,Map.of(),404);
+        call(delete(other),404);
+    }
+
+    @Test @Transactional void publishedHardRuleFiltersCandidatesAndRejectsSpoofedSoc() throws Exception {
+        login("EMP_ZHAO");
+        String path=testDraft("EMP_ZHAO",Map.of("rule",Map.of("ruleCode","RULE-P0-SOC",
+                "ruleName","65% 校验","spelExpression","#form.backupVehicleSoc < 65",
+                "originalText","低于65%禁止派车","boundActionCode","ACTION_DISPATCH_WORKORDER")));
+        publish(path,Map.of("includeRule",true),200);
+        assertThat(jdbc.queryForObject("SELECT industry_domain||target_object_type FROM rule_definition WHERE rule_code='RULE-P0-SOC'",String.class))
+                .isEqualTo("TRANSITIncident");
+        jdbc.update("UPDATE extraction_draft SET draft_payload=jsonb_set(draft_payload,'{rule,spelExpression}',to_jsonb(?::text)) WHERE draft_code=?",
+                "#form.backupVehicleSoc < 75",path.substring(path.lastIndexOf('/')+1));
+        publish(path,Map.of("includeRule",true,"expectedRuleVersion",1),200);
+        assertThat(jdbc.queryForObject("SELECT spel_expression FROM rule_definition WHERE rule_code='RULE-P0-SOC'",String.class))
+                .endsWith("< 75");
+        publish(path,Map.of("includeRule",true,"expectedRuleVersion",1),409);
+        var restored=call(post("/api/rules/RULE-P0-SOC/restore/2"),200);
+        assertThat(restored.at("/data/ruleVersion").asInt()).isEqualTo(3);
+        login("EMP_ZHANG");
+        var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();
+        var fields=Map.of("planId","PLAN_A","resource","AST-WEST-88295","assigneeCode","EMP_LI",
+                "backupVehicleSoc","99","priority","HIGH");
+        String change="UPDATE onto_object_instance SET status='STANDBY',properties=jsonb_set(properties,'{socOrPressure}',to_jsonb(?::text)) WHERE instance_code='AST-WEST-88295'";
+        jdbc.update(change,"64%");
+        assertThat(detail(code,200).at("/graph/nodes").toString()).contains("INELIGIBLE");
+        submit("ACTION_DISPATCH_WORKORDER",code,code+"-deny",fields,422);
+        jdbc.update(change,"65%");
+        assertThat(detail(code,200).at("/graph/nodes").toString()).doesNotContain("INELIGIBLE");
+        var accepted=submit("ACTION_DISPATCH_WORKORDER",code,code+"-ok",fields,200);
+        assertThat(accepted.at("/data/ruleVersions/RULE-P0-SOC").asInt()).isEqualTo(3);
+    }
+
+    @Test @Transactional void reviewIsMandatoryAndEachSheetImportsOnceWithItsOwnFields() throws Exception {
+        login("EMP_ZHAO");
+        doReturn(OpenAiCompatibleLlmClient.LlmResponse.unavailable("offline")).when(llm)
+                .chatForExtraction(anyString(),anyString(),anyString());
+        var bytes=new java.io.ByteArrayOutputStream();
+        try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            var cars=book.createSheet("车辆");
+            var titles=cars.createRow(0);
+            titles.createCell(0).setCellValue("编号");
+            titles.createCell(1).setCellValue("数量");
+            for(int i=1;i<=51;i++) {
+                var row=cars.createRow(i);
+                row.createCell(0).setCellValue("车-"+i);
+                row.createCell(1).setCellValue(i);
+            }
+            var teams=book.createSheet("班组");
+            teams.createRow(0).createCell(0).setCellValue("名称");
+            teams.createRow(1).createCell(0).setCellValue("值班组");
+            book.write(bytes);
+        }
+        var upload=new org.springframework.mock.web.MockMultipartFile("file","batch.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",bytes.toByteArray());
+        var source=call(multipart("/api/extraction/upload-material").file(upload),200).path("data");
+        assertThat(source.at("/excelReport/validRows").asInt()).isEqualTo(52);
+        var request=Map.of("industryDomain","TRANSIT","materials",java.util.List.of(source));
+        var draft=call(post("/api/extraction/extract").contentType("application/json")
+                .content(json.writeValueAsBytes(request)),200).path("data");
+        assertThat(draft.at("/draftPayload/hostedSheets")).hasSize(2);
+        assertThat(draft.at("/draftPayload/hostedInstances/50/编号").asText()).isEqualTo("车-51");
+        String path="/api/extraction/drafts/"+draft.path("draftCode").asText();
+        var items=java.util.List.of(
+                Map.of("typeCode","P0Vehicles","typeName","车辆清单","fieldSchema",java.util.List.of(
+                        Map.of("key","code","required",true),Map.of("key","qty","type","number"))),
+                Map.of("typeCode","P0Teams","typeName","班组","fieldSchema",java.util.List.of(Map.of("key","name","required",true))));
+        var edited=Map.of("objectTypes",items,"_extractMeta",Map.of("llmUsed",true));
+        var result=call(put(path).contentType("application/json").content(json.writeValueAsBytes(Map.of("draftPayload",edited))),200);
+        assertThat(result.at("/data/draftPayload/_extractMeta/llmUsed").asBoolean()).isFalse();
+        var plans=java.util.List.of(Map.of("typeCode","P0Vehicles","columns",Map.of("code","编号","qty","数量"),"depotId","DEPOT_WEST"),
+                Map.of("typeCode","P0Teams","columns",Map.of("name","名称"),"depotId","DEPOT_EAST"));
+        publish(path,Map.of("sheetBindings",plans),400);
+        publish(path,Map.of("fallbackReviewed",true,"objectTypeCodes",java.util.List.of(),"sheetBindings",plans),400);
+        var options=Map.of("fallbackReviewed",true,"sheetBindings",plans);
+        assertThat(publish(path,options,200).at("/data/publishedInstances").asInt()).isEqualTo(52);
+        publish(path,options,409);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM onto_object_instance WHERE object_type_code='P0Vehicles' AND depot_id='DEPOT_WEST' AND jsonb_typeof(properties->'qty')='number'",Integer.class)).isEqualTo(51);
+        assertThat(jdbc.queryForObject("SELECT properties->>'code' FROM onto_object_instance WHERE object_type_code='P0Vehicles' AND properties->>'qty'='51'",String.class)).isEqualTo("车-51");
+        assertThat(jdbc.queryForObject("SELECT properties->>'name' FROM onto_object_instance WHERE object_type_code='P0Teams' AND depot_id='DEPOT_EAST'",String.class)).isEqualTo("值班组");
+    }
+
+    @Test @Transactional void changedRulesInvalidateDecisionBeforeDispatch() throws Exception {
+        login("EMP_ZHANG");
+        var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();
+        String fingerprint=detail(code,200).path("ruleFingerprint").asText();
+        assertThat(fingerprint).isNotBlank();
+        String action="ACTION_DISPATCH_WORKORDER";
+        var snapshot=Map.of("instanceCode",code,"action",action,"scopeId",WEST,"ruleFingerprint",fingerprint);
+        jdbc.update("""
+             INSERT INTO audit_event_log(trace_id,event_type,decision_result,operator_code,operator_name,operator_role,
+                 depot_id,target_resource,detail_message,snapshot_payload)
+             VALUES ('P0-STALE','QUERY_TRACE','ALLOWED','EMP_ZHANG','张调度','DEPOT_DISPATCHER','DEPOT_WEST',?,'建议',?::jsonb)
+             ""","ONTO_INST:"+code,json.writeValueAsString(snapshot));
+        jdbc.update("UPDATE rule_definition SET rule_name='新版派车规则' WHERE rule_code='RULE-SAFE-01'");
+        assertThat(detail(code,200).path("ruleFingerprint").asText()).isNotEqualTo(fingerprint);
+        var body=Map.of("instanceCode",code,"actionCode",action,"scopeId",WEST,"requestId",code,"decisionTrace","P0-STALE",
+                "formData",Map.of("planId","PLAN_B","priority","HIGH","assigneeCode","EMP_LI"));
+        call(post("/api/actions/verify-execute").contentType("application/json").content(json.writeValueAsBytes(body)),409);
+        assertThat(detail(code,200).at("/graph/center/status").asText()).isEqualTo("OPEN");
+    }
+
+    @Test @Transactional void newlyBoundRepairRuleBlocksClosureBeforeResolvingTodos() throws Exception {
+        login("EMP_ZHAO");
+        var path=testDraft("EMP_ZHAO",Map.of("rule",Map.of("ruleCode","RULE-P0-REPAIR",
+                "ruleName","关单验收","spelExpression","#form.close == true && #form.busVoltageV > 5",
+                "boundActionCode","ACTION_REPAIR_FEEDBACK")));
+        publish(path,Map.of("includeRule",true),200);
+        login("EMP_ZHANG");
+        var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();
+        submit("ACTION_DISPATCH_WORKORDER",code,code,Map.of("planId","PLAN_B","priority","HIGH","assigneeCode","EMP_LI"),200);
+        login("EMP_LI");
+        var form=Map.of("close","true","estimatedRecoveryTime","2030-01-01T12:00",
+                "repairProgress","已完成","busVoltageV","6","insulationMohm","800");
+        var rejected=submit("ACTION_REPAIR_FEEDBACK",code,code+"-repair",form,422);
+        assertThat(rejected.path("code").asText()).isEqualTo("RULE_VIOLATION");
+        assertThat(rejected.path("message").asText()).doesNotContain("RULE-P0-REPAIR","关单验收");
+        assertThat(detail(code,200).at("/graph/pendingTodos")).hasSize(1);
+        var corrected=new java.util.HashMap<>(form);
+        corrected.put("busVoltageV","5");
+        submit("ACTION_REPAIR_FEEDBACK",code,code+"-fixed",corrected,200);
+        assertThat(detail(code,200).at("/graph/pendingTodos")).isEmpty();
+    }
+
+    // No enclosing test transaction: verify the publication transaction itself rolls back.
+    @Test void invalidSecondSheetRollsBackFirstSheetAndTypes() throws Exception {
+        login("EMP_ZHAO");
+        var fields=java.util.List.of(Map.of("key","qty","type","number","required",true));
+        var items=java.util.List.of(Map.of("typeCode","P0BatchOne","typeName","首表","fieldSchema",fields),
+                Map.of("typeCode","P0BatchTwo","typeName","次表","fieldSchema",fields));
+        var sheets=java.util.List.of(Map.of("name","首表","offset",0,"count",1),Map.of("name","次表","offset",1,"count",1));
+        var rows=java.util.List.of(Map.of("数量","1"),Map.of("数量","bad"));
+        var path=testDraft("EMP_ZHAO",Map.of("objectTypes",items,"hostedInstances",rows,"hostedSheets",sheets));
+        var bindings=items.stream().map(item->Map.of("typeCode",item.get("typeCode"),
+                "columns",Map.of("qty","数量"),"depotId","DEPOT_WEST")).toList();
+        try {
+            assertThat(publish(path,Map.of("sheetBindings",bindings),400).toString()).contains("次表");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM onto_object_instance WHERE object_type_code IN ('P0BatchOne','P0BatchTwo')",Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM onto_object_type WHERE type_code IN ('P0BatchOne','P0BatchTwo')",Integer.class)).isZero();
+        } finally {
+            call(delete(path),200);
         }
     }
 }

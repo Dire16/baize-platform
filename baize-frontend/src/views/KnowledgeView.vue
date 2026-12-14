@@ -599,6 +599,7 @@
             </div>
 
             <div v-if="canManage" class="flex items-center gap-1 shrink-0">
+              <button v-if="selectedRule.hasPrevious" type="button" class="bz-btn-ghost h-7 px-2 text-[11.5px]" @click="restoreRule(selectedRule)">恢复上一版</button>
               <button type="button" class="bz-btn-ghost h-7 px-2 text-[11.5px]" @click="toggleRuleStatus(selectedRule)">
                 {{ selectedRule.status === 'ACTIVE' ? '停用' : '启用' }}
               </button>
@@ -1621,6 +1622,7 @@ interface RuleItem {
   targetObjectType?: string
   sourceChunkCode?: string
   ruleVersion?: number
+  hasPrevious?: boolean
   samplePayload?: Record<string, unknown>
 }
 
@@ -2685,6 +2687,17 @@ async function saveRule() {
     auth.showToast(err?.response?.data?.message || '保存规章失败', 'danger')
   } finally {
     saving.value = false
+  }
+}
+
+async function restoreRule(r:RuleItem) {
+  if(!window.confirm('确认恢复 '+r.ruleName+' 的上一版内容及启停状态？当前版本将保留在历史记录中。'))return
+  try {
+    await http.post('/rules/'+encodeURIComponent(r.ruleCode)+'/restore/'+r.ruleVersion)
+    await reloadAll()
+    auth.showToast('上一版规章已恢复为新版本','success')
+  } catch(err:any) {
+    auth.showToast(err?.response?.data?.message || '恢复失败，请刷新版本','danger')
   }
 }
 

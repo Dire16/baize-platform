@@ -43,7 +43,7 @@ public class OntologyController {
     @PostMapping("/connectors")
     public ApiResponse<Map<String, Object>> createConnector(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(connectorConfigService.upsertConnector(body, ctx));
     }
 
@@ -52,7 +52,7 @@ public class OntologyController {
             @PathVariable String connectorCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         Map<String, Object> merged = new LinkedHashMap<>(body);
         merged.put("connectorCode", connectorCode);
         return ApiResponse.ok(connectorConfigService.upsertConnector(merged, ctx));
@@ -61,7 +61,7 @@ public class OntologyController {
     @DeleteMapping("/connectors/{connectorCode}")
     public ApiResponse<Map<String, Object>> deleteConnector(@PathVariable String connectorCode) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(connectorConfigService.deleteConnector(connectorCode, ctx));
     }
 
@@ -95,7 +95,7 @@ public class OntologyController {
             @PathVariable String typeCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         String adapterMode = String.valueOf(body.getOrDefault("adapterMode", "HOSTED_LEDGER"));
         @SuppressWarnings("unchecked")
         Map<String, Object> config = body.get("adapterConfig") instanceof Map<?, ?> m
@@ -117,7 +117,7 @@ public class OntologyController {
     @PostMapping("/types")
     public ApiResponse<Map<String, Object>> createObjectType(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.upsertObjectType(body, ctx));
     }
 
@@ -126,7 +126,7 @@ public class OntologyController {
             @PathVariable String typeCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         Map<String, Object> merged = new LinkedHashMap<>(body);
         merged.put("typeCode", typeCode);
         return ApiResponse.ok(kernelService.upsertObjectType(merged, ctx));
@@ -145,7 +145,7 @@ public class OntologyController {
     @PostMapping("/links")
     public ApiResponse<Map<String, Object>> createLinkType(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.upsertLinkType(body, ctx));
     }
 
@@ -154,7 +154,7 @@ public class OntologyController {
             @PathVariable String linkCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         Map<String, Object> merged = new LinkedHashMap<>(body);
         merged.put("linkCode", linkCode);
         return ApiResponse.ok(kernelService.upsertLinkType(merged, ctx));
@@ -163,7 +163,7 @@ public class OntologyController {
     @DeleteMapping("/links/{linkCode}")
     public ApiResponse<Map<String, Object>> deleteLinkType(@PathVariable String linkCode) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.deleteLinkType(linkCode, ctx));
     }
 
@@ -208,6 +208,8 @@ public class OntologyController {
     @PostMapping("/instances")
     public ApiResponse<OntoObjectRecord> createInstance(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertConfigWrite(ctx, "ontology");
+        kernelService.checkDirectWrite(null, body, ctx);
         return ApiResponse.ok(kernelService.createInstance(body, ctx));
     }
 
@@ -216,6 +218,8 @@ public class OntologyController {
             @PathVariable String instanceCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertConfigWrite(ctx, "ontology");
+        kernelService.checkDirectWrite(instanceCode, body, ctx);
         return ApiResponse.ok(kernelService.updateInstance(instanceCode, body, ctx));
     }
 
@@ -232,6 +236,7 @@ public class OntologyController {
     @PostMapping("/experiences")
     public ApiResponse<Map<String, Object>> createExperience(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
+        permissionGuard.assertActionAccess(ctx, "ACTION_EXP_SAVE", null, null);
         return ApiResponse.ok(kernelService.createExperience(body, ctx));
     }
 
@@ -248,7 +253,7 @@ public class OntologyController {
     @PostMapping("/schemas")
     public ApiResponse<Map<String, Object>> createActionSchema(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.createActionDefinition(body, ctx));
     }
 
@@ -257,14 +262,14 @@ public class OntologyController {
             @PathVariable String actionCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.upsertActionDefinition(actionCode, body, ctx));
     }
 
     @DeleteMapping("/schemas/{actionCode}")
     public ApiResponse<Map<String, Object>> deleteActionSchema(@PathVariable String actionCode) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.deleteActionDefinition(actionCode, ctx));
     }
 
@@ -277,7 +282,7 @@ public class OntologyController {
     @PostMapping("/simulations")
     public ApiResponse<Map<String, Object>> createSimulation(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.createSimulationStrategy(body, ctx));
     }
 
@@ -286,14 +291,14 @@ public class OntologyController {
             @PathVariable String simCode,
             @RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.upsertSimulationStrategy(simCode, body, ctx));
     }
 
     @DeleteMapping("/simulations/{simCode}")
     public ApiResponse<Map<String, Object>> deleteSimulation(@PathVariable String simCode) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.deleteSimulationStrategy(simCode, ctx));
     }
 
@@ -305,14 +310,14 @@ public class OntologyController {
     public ApiResponse<Map<String, Object>> exportTemplatePack(
             @RequestParam(defaultValue = "ALL") String industryDomain) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.exportTemplatePack(industryDomain));
     }
 
     @PostMapping("/template/import")
     public ApiResponse<Map<String, Object>> importTemplatePack(@RequestBody Map<String, Object> body) {
         UserContext ctx = UserContextHolder.require();
-        permissionGuard.assertMenuAccess(ctx, "ontology");
+        permissionGuard.assertConfigWrite(ctx, "ontology");
         return ApiResponse.ok(kernelService.importTemplatePack(body, ctx));
     }
 }

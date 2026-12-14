@@ -7,6 +7,7 @@ import com.baize.common.ErrorCode;
 import com.baize.iam.UserService;
 import com.baize.ontology.OntologyKernelService;
 import com.baize.rule.SpelRuleEngine;
+import com.baize.rule.ActionRules;
 import com.baize.security.FourDimPermissionGuard;
 import com.baize.security.UserContext;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ public class WorkspaceService {
     private final OntologyKernelService ontology;
     private final UserService users;
     private final SpelRuleEngine spel;
+    private final ActionRules actionRules;
 
     public record Scope(String id, String name, String depotId, String industryDomain) {}
 
@@ -89,9 +91,29 @@ public class WorkspaceService {
                 !"OWNER_ONLY".equals(ctx.getRowScopeMode()), ctx.getUserCode());
     }
 
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,
+            isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String,Object> detail(Scope scope, String code, UserContext ctx) {
         OntoObjectRecord event = incident(ctx,scope,code);
         Map<String,Object> graph = ontology.getGraphForInstance(code,ctx);
+        String action="OPEN".equals(event.getStatus())?"ACTION_DISPATCH_WORKORDER":"ACTION_REPAIR_FEEDBACK";
+        var rules=actionRules.load(action,"Incident",scope.industryDomain(),false);
+        if ("TRANSIT".equals(scope.industryDomain()) && "OPEN".equals(event.getStatus())) {
+            var internal=ledger.findByCode(code,ctx,false);
+            @SuppressWarnings("unchecked")
+            var nodes=(List<Map<String,Object>>)graph.get("nodes");
+            for (var node:nodes) {
+                if (!"asset".equals(node.get("category")) || !"STANDBY".equals(node.get("status"))) continue;
+                try {
+                    double soc=ActionRules.soc(Objects.toString(node.get("soc"),""));
+                    actionRules.previewVehicle(rules,internal,Map.of("planId","PLAN_A","backupVehicleSoc",soc,
+                            "backupAssetCode",node.get("id")),ctx);
+                } catch (BizException ex) {
+                    node.put("status","INELIGIBLE");
+                    node.put("subtitle",node.get("subtitle")+" · 不可选："+ex.getMessage());
+                }
+            }
+        }
         List<Map<String,Object>> timeline = jdbc.queryForList("""
               SELECT trace_id AS "traceId", detail_message AS detail, created_at AS time
               FROM audit_event_log WHERE target_resource=? AND (depot_id=? OR event_type='GROUP_SUPERVISE') ORDER BY id DESC LIMIT 30
@@ -100,7 +122,7 @@ public class WorkspaceService {
         boolean dispatch = event.getAuthorizedActions().contains("ACTION_DISPATCH_WORKORDER") && !ctx.isSodReadonly();
         return Map.of("graph",graph,"timeline",timeline,"priority",priority == null ? "" : priority,
                 "assignees",dispatch ? assignees(scope).stream().map(u->Map.of("userCode",u.get("userCode"),"displayName",u.get("displayName"))).toList() : List.of(),
-                "plans",plans(event));
+                "ruleFingerprint",ActionRules.fingerprint(rules),"plans",plans(event));
     }
 
     public List<Map<String,Object>> plans(OntoObjectRecord event) {

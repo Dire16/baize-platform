@@ -32,7 +32,7 @@ class ExtractionSelectionTest {
         Map<String, Object> payload = Map.of(
                 "objectTypes", List.of(first, Map.of("typeCode", "Depot", "fieldSchema", List.of(code, note))),
                 "simulation", Map.of("simCode", "SIM_BUS"));
-        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Map<String, Object>>>any(), eq("draft")))
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Map<String, Object>>>any(), eq("draft"), eq("admin")))
                 .thenReturn(List.of(Map.of("industryDomain", "TRANSIT", "draftPayload", payload)));
     }
 

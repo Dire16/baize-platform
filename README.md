@@ -45,7 +45,7 @@ cd baize-backend
 mvn spring-boot:run
 ```
 
-启动后 Flyway 会自动建好 12 张核心表并导入第 1 周演示数据。
+启动后 Flyway 自动执行待应用的迁移。V15 开始记录规章历史，升级和验证步骤见[白泽 P0 验收](docs/白泽-P0验收.md)。
 
 ### 3. 启动前端（Vue 3 + Vite，端口 `5173`）
 
@@ -55,4 +55,4 @@ npm install
 npm run dev
 ```
 
-浏览器打开 `http://localhost:5173` 即可切换 **张调度 / 李师傅 / 王主管 / 赵工** 4 个预设角色，体验行级隔离、三层视图投影与四维越权红牌拦截。
+浏览器打开 `http://localhost:5173` 并使用账号密码登录。免密切换默认关闭。仅在隔离演示环境中，可在启动后端前设置 `BAIZE_DEMO_QUICK_SWITCH=true`，启用张调度、李师傅、王主管、赵工等预设角色。

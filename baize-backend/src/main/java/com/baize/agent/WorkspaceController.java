@@ -29,7 +29,7 @@ public class WorkspaceController {
     private final FourDimPermissionGuard guard;
     private final MaterialParserService parser;
 
-    @Value("${baize.security.demo-quick-switch-enabled:true}")
+    @Value("${baize.security.demo-quick-switch-enabled:false}")
     private boolean demoEnabled;
 
     @PostMapping(value="/decision", produces="application/x-ndjson")

@@ -1545,7 +1545,7 @@ public class KnowledgeBaseService {
     }
 
     public void assertManagePermission(UserContext ctx) {
-        if (!canManageKb(ctx)) {
+        if (ctx.isSodReadonly() || !canManageKb(ctx)) {
             throw new BizException(
                     ErrorCode.PERM_MENU_DENIED,
                     "越权拦截：仅数智配置管理员或具备治理权限的角色可执行知识库与规章配置变更"
