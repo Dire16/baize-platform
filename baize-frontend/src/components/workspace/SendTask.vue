@@ -4,9 +4,10 @@
     <label>收件人
       <select v-model="draft.code" required :disabled="busy || loading">
         <option value="">{{loading?'正在加载…':people.length?'选择同事':'当前范围暂无可接收待办的同事'}}</option>
-        <option v-for="p in people" :key="p.code" :value="p.code">{{p.name}} · {{p.site}} · {{p.role}} ({{p.code}})</option>
+        <option v-for="p in people" :key="p.code" :value="p.code">{{p.name}} · {{p.site}} · {{p.role}}</option>
       </select>
     </label>
+    <BusinessLink v-if="selected" label="核对收件人" :info="{title:selected.name,code:selected.code,kind:'协同消息收件人',description:selected.site+' · '+selected.role}"/>
     <p v-if="!loading && draft.recipient && !draft.code" class="text-xs text-amber-700">
       未能唯一匹配「{{draft.recipient}}」，请手动选择收件人。
     </p>
@@ -27,6 +28,7 @@
 </template>
 
 <script setup lang="ts">
+import BusinessLink from '@/components/BusinessLink.vue'
 import {computed,onMounted,ref,watch} from 'vue'
 import http,{extractErrorMessage} from '@/api/http'
 
@@ -61,7 +63,7 @@ async function send(){
   try{
     draft.requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
     await http.post('/events/messages',{recipientCode:person.code,content,requestId:draft.requestId})
-    emit('done','已发送给 '+person.name+'（'+person.code+'）\n'+content)
+    emit('done','已发送给 '+person.name+'（'+person.site+'）\n'+content)
   }catch(e){error.value=extractErrorMessage(e)}
   finally{busy.value=false;emit('submitting',false)}
 }

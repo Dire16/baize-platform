@@ -80,6 +80,11 @@ public class ActionRules {
         // Optional operational data absent in the original dispatch form.
         facts.putIfAbsent("waterDepthCm",null);
         facts.putIfAbsent("estimatedCost",null);
+        // Older demo databases contain a general rule guarded by #incident.pressureMpa != null.
+        // A missing map key throws before that guard can run. Preserve any supplied reading.
+        if (Boolean.TRUE.equals(facts.get("demo")) && "TRANSIT".equals(event.getIndustryDomain())) {
+            facts.putIfAbsent("pressureMpa",null);
+        }
         var form=new LinkedHashMap<>(facts);
         form.putAll(inputs);
         // Do not use a stale asset reading on a plan that does not reserve a vehicle.

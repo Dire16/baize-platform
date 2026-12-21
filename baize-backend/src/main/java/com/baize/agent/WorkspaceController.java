@@ -6,7 +6,6 @@ import com.baize.extraction.MaterialParserService;
 import com.baize.ontology.OntologyKernelService;
 import com.baize.security.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -26,11 +25,8 @@ public class WorkspaceController {
     private final ObjectMapper json;
     private final OntologyKernelService ontology;
     private final AuditLogService audit;
-    private final FourDimPermissionGuard guard;
+    private final TransitDemoService transitDemo;
     private final MaterialParserService parser;
-
-    @Value("${baize.security.demo-quick-switch-enabled:false}")
-    private boolean demoEnabled;
 
     @PostMapping(value="/decision", produces="application/x-ndjson")
     public void decide(@RequestBody WorkspaceDecisionService.Request request, HttpServletResponse response) throws IOException {
@@ -79,21 +75,8 @@ public class WorkspaceController {
     }
 
     @PostMapping("/demo/incident")
-    public ApiResponse<?> newDemo() {
-        var ctx = UserContextHolder.require();
-        if (!demoEnabled || !ctx.isDemoPreset() || !"EMP_ZHANG".equals(ctx.getUserCode())) {
-            throw new BizException(ErrorCode.DEMO_SWITCH_DISABLED, "当前身份不能创建演示事件");
-        }
-        var scope = workspace.requireScope(ctx,"DEPOT_WEST/TRANSIT");
-        guard.assertActionAccess(ctx,"ACTION_DISPATCH_WORKORDER",scope.depotId(),null);
-        var source = workspace.incident(ctx,scope,"INC-WEST-2026-001");
-        // A fresh incident inherits the fault facts, never a previous dispatch or repair.
-        var props = new HashMap<>(source.getProperties());
-        props.keySet().retainAll(Set.of("assetCode","lineOrZone","faultCode","faultSummary","affectedPassengers","estimatedCost"));
-        props.put("demo",true);
-        var created = ontology.createInstance(Map.of("title","演示 · " + source.getTitle(), "depotId",scope.depotId(),
-                "industryDomain",scope.industryDomain(), "severity",source.getSeverity(),"properties",props),ctx);
-        return ApiResponse.ok(created);
+    public ApiResponse<?> newDemo(@RequestParam(defaultValue="false") boolean resetPrevious) {
+        return ApiResponse.ok(transitDemo.start(UserContextHolder.require(), resetPrevious));
     }
 
     @PostMapping("/attachments")

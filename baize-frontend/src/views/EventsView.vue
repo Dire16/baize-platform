@@ -38,13 +38,13 @@
       <div v-if="filtered.length" class="overflow-x-auto">
         <table class="w-full text-left">
           <thead><tr>
-            <th>事项 / 单号</th><th>资产 / 联系人</th><th>事项内容与规章</th>
+            <th>事项 / 登记时间</th><th>资产 / 联系人</th><th>事项内容与规章</th>
             <th>{{mechanic?'维保记录':'影响与进度'}}</th><th>状态与交接</th><th class="text-right">操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="row in pageRows" :key="row.id">
               <td>
-                <button class="font-semibold text-left hover:text-blue-700" @click="open(row)">{{row.event?.externalRefNo||row.event?.instanceCode||(row.formTask?'表单填报':'协同消息')}}</button>
+                <button class="font-semibold text-left hover:text-blue-700" @click="open(row)">{{row.event?(row.event.externalRefNo?'关联工单':'报修事件'):(row.formTask?'表单填报':'协同消息')}}</button>
                 <small>{{time(row.createdAt)}}</small>
               </td>
               <td>
@@ -56,14 +56,14 @@
                   <span class="line-clamp-2">{{row.event?.title || row.content}}</span>
                 </button>
                 <div v-if="row.rules?.length" class="flex gap-1 flex-wrap mt-1">
-                  <span v-for="rule in row.rules" :key="rule.code" class="rule" :title="rule.name">{{rule.code}}</span>
+                  <span v-for="rule in row.rules" :key="rule.code" class="rule"><BusinessLink :info="ruleInfo(rule)"/></span>
                 </div>
-                <small v-if="row.supervision" class="text-rose-700 line-clamp-2">{{row.supervision}}</small>
+                <small v-if="row.supervision" class="text-rose-700 line-clamp-2"><BusinessText :text="row.supervision" :names="ticketNames(row)"/></small>
               </td>
               <td class="progress-cell text-xs text-slate-600">
                 <template v-if="row.event">
                   <b v-if="row.event.properties.affectedPassengers!=null" class="text-blue-700">影响 {{row.event.properties.affectedPassengers}} 人</b>
-                  <span class="line-clamp-2">{{row.event.properties.repairProgress || row.event.properties.historyRepair || row.event.properties.lineOrZone || '—'}}</span>
+                  <span class="line-clamp-2"><BusinessText :text="row.event.properties.repairProgress || row.event.properties.historyRepair || row.event.properties.lineOrZone || '—'" :names="ticketNames(row)"/></span>
                 </template>
                 <span v-else class="line-clamp-2">{{row.result || (row.startedAt?'已接手，等待反馈':'暂无反馈')}}</span>
               </td>
@@ -111,29 +111,32 @@
         <header class="flex gap-3 items-start justify-between">
           <div>
             <h2 id="task-title" class="text-base font-semibold">{{selected.event?.title || (selected.formTask?selected.content:'协同消息')}}</h2>
-            <small>{{selected.label}} · {{time(selected.createdAt)}} · {{selected.event?.instanceCode || selected.sender+' 发给 '+selected.recipient}}</small>
+            <small>{{selected.label}} · {{time(selected.createdAt)}} · <BusinessLink v-if="selected.event" :info="eventInfo(selected.event)" label="事件档案"/><template v-else>{{selected.sender+' 发给 '+selected.recipient}}</template></small>
           </div>
           <button class="bz-btn-ghost text-lg" aria-label="关闭" :disabled="busy" @click="dialog?.close()">×</button>
         </header>
         <TaskForm v-if="selected.formTask" :key="selected.id" :code="selected.id" :completed="!!selected.completedAt"
           @busy="busy=$event" @success="success('填报已提交，待办已完成')"/>
         <template v-else-if="selected.event">
-          <p>{{selected.event.depotName}} · {{selected.owner||'暂无责任人'}} · {{selected.event.externalRefNo||'尚未生成工单'}}</p>
+          <p>{{selected.event.depotName}} · {{selected.owner||'暂无责任人'}} · <BusinessLink v-if="selected.event.externalRefNo" :info="orderInfo(selected.event.externalRefNo,selected.event.title)"/><template v-else>尚未生成工单</template></p>
           <dl class="grid gap-2 text-xs">
             <div v-for="(v,k) in selected.event.properties" :key="k" class="flex gap-3">
-              <dt class="text-slate-500 w-24 shrink-0">{{labels[k]||k}}</dt><dd>{{v}}</dd>
+              <dt class="text-slate-500 w-24 shrink-0">{{labels[k]||k}}</dt>
+              <dd v-if="k==='faultCode'"><BusinessLink :info="{kind:'故障诊断',title:'故障详情',description:selected.event.properties.faultSummary||selected.event.title,code:v}"/></dd>
+              <dd v-else-if="k==='demo'">{{String(v)==='true'?'是':'否'}}</dd>
+              <dd v-else><BusinessText :text="v" :names="ticketNames(selected)"/></dd>
             </div>
           </dl>
           <details v-if="mechanic && history.length">
             <summary class="cursor-pointer text-blue-700">同一资产历史维保 · {{history.length}} 条</summary>
             <p v-for="caseRow in history" :key="caseRow.id" class="text-xs mt-2">
-              {{caseRow.event?.externalRefNo||caseRow.id}} · {{caseRow.event?.properties.repairProgress||caseRow.event?.title}}
+              <BusinessLink v-if="caseRow.event" :info="caseRow.event.externalRefNo?orderInfo(caseRow.event.externalRefNo,caseRow.event.title):eventInfo(caseRow.event)" :label="time(caseRow.createdAt)"/> · <BusinessText :text="caseRow.event?.properties.repairProgress||caseRow.event?.title"/>
             </p>
           </details>
           <div v-if="selected.rules?.length" class="text-xs text-amber-800">
-            <p v-for="rule in selected.rules" :key="rule.code">{{rule.code}} · {{rule.name}}</p>
+            <p v-for="rule in selected.rules" :key="rule.code"><BusinessLink :info="ruleInfo(rule)"/></p>
           </div>
-          <p v-if="selected.supervision" class="text-rose-700">{{selected.supervision}}</p>
+          <p v-if="selected.supervision" class="text-rose-700"><BusinessText :text="selected.supervision" :names="ticketNames(selected)"/></p>
           <p v-if="selected.handover" class="text-amber-800">交接待办 · 请在结单时补齐恢复时间</p>
           <template v-if="mode==='repair'">
             <p v-if="!entry && !detailError">正在核对工单…</p>
@@ -177,9 +180,23 @@ import type {Entry,Incident} from '@/stores/workspace'
 import ActionForm from '@/components/workspace/ActionForm.vue'
 
 type Order=Incident & {depotName:string;ownerId:string;sourceMode:string}
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {eventInfo,orderInfo,type Names} from '@/components/business'
+interface Rule {code:string;name:string;description:string;source?:string;version?:number}
+function ruleInfo(rule:Rule){return {...rule,title:rule.name,kind:'适用规章'}}
+function ticketNames(t:Row){
+  const names:Names={}
+  for(const rule of t.rules||[])names[rule.code]=ruleInfo(rule)
+  const key=t.event?.properties.backupAssetCode
+  if(key && t.backupName)names[key]={title:t.backupName,code:key,kind:'备用资源',description:'本次派单调配的备用资源。'}
+  if(t.event && t.owner)names[t.event.ownerId]={title:t.owner,kind:'责任人',code:t.event.ownerId,description:t.event.depotName}
+  return names
+}
 interface Ticket {
+  backupName?:string
   event:Order; createdAt:string; updatedAt:string; owner?:string; handover:boolean; supervision?:string
-  rules:{code:string;name:string}[]
+  rules:Rule[]
 }
 interface Message {
   formTask?:boolean
@@ -191,7 +208,7 @@ type Row=Partial<Ticket & Message> & {
   dispatch?:boolean; repair?:boolean; replay?:boolean; supervise?:boolean
 }
 const labels:Record<string,string>={
-  assetCode:'关联资产',faultCode:'故障码',faultSummary:'故障描述',affectedPassengers:'受影响乘客',
+  backupAssetCode:'调配资源',planId:'派单方案',demo:'演示事件',assigneeCode:'维修员',busVoltageV:'母线电压（伏）',insulationMohm:'绝缘电阻（兆欧）',assetCode:'关联资产',faultCode:'故障码',faultSummary:'故障描述',affectedPassengers:'受影响乘客',
   lineOrZone:'线路或片区',backupAsset:'备用资源',estimatedCost:'预计费用',dispatchNote:'调度核实',
   repairProgress:'维修进度',estimatedRecoveryTime:'恢复时间',historyRepair:'历史维保',priority:'优先级'
 }
@@ -357,7 +374,7 @@ td.subject{width:25%}
 td small,article small{display:block;margin-top:4px;font-size:11.5px;color:#64748b}
 td small.text-rose-700{color:#be123c}
 tbody tr:hover{background:#f8fafc}
-.rule,.status{display:inline-block;font-size:11px;padding:2px 7px;border-radius:6px;font-weight:500;white-space:nowrap}
+.rule{max-width:100%}.rule,.status{display:inline-block;font-size:11px;padding:2px 7px;border-radius:6px;font-weight:500;white-space:nowrap}
 .status.pending{background:#f1f5f9}
 .status.processing{background:#eff6ff}
 .status.done{background:#ecfdf5}

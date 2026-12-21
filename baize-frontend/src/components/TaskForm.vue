@@ -3,7 +3,7 @@
   <form v-if="form" @submit.prevent="submit">
     <fieldset :disabled="!!busy" class="space-y-4">
       <div v-if="form.automatic?.targetCode || form.automatic?.surveyWeek" class="text-xs text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-        <span v-if="form.automatic.targetCode" :title="form.automatic.targetCode">问卷编号 {{form.automatic.targetCode.slice(0,8)}}</span>
+        <BusinessLink v-if="form.automatic.targetCode" :info="{title:'问卷信息',kind:'填报任务',description:'本次下发的问卷，用于核对填报记录。',code:form.automatic.targetCode}"/>
         <span v-if="form.automatic.surveyWeek">周次 {{form.automatic.surveyWeek}}</span>
       </div>
       <details v-if="form.writable && (form.fields.length>1 || !['text','textarea'].includes(form.fields[0]?.type))" class="bg-blue-50 p-3 rounded-lg space-y-2">
@@ -43,6 +43,7 @@
   <p v-if="error" class="text-red-700 text-sm" role="alert">{{error}}</p>
 </template>
 <script setup lang="ts">
+import BusinessLink from '@/components/BusinessLink.vue'
 import {onMounted,ref} from 'vue'
 import type {BusinessForm} from '@/api/workspaceDecision'
 import http,{extractErrorMessage,type ApiResponse} from '@/api/http'

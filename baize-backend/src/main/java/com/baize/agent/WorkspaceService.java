@@ -73,6 +73,9 @@ public class WorkspaceService {
                 || !scope.industryDomain().equals(record.getIndustryDomain())) {
             throw new BizException(ErrorCode.NOT_FOUND, "当前数据域未找到该事件");
         }
+        if ("DEMO_RESET".equals(record.getStatus())) {
+            throw new BizException(ErrorCode.CONFLICT, "该轮演示已重置，请刷新后打开新的演示事件");
+        }
         return record;
     }
 
@@ -115,7 +118,7 @@ public class WorkspaceService {
             }
         }
         List<Map<String,Object>> timeline = jdbc.queryForList("""
-              SELECT trace_id AS "traceId", detail_message AS detail, created_at AS time
+              SELECT trace_id AS "traceId", detail_message AS detail, created_at AS time, operator_name AS operator, event_type AS type
               FROM audit_event_log WHERE target_resource=? AND (depot_id=? OR event_type='GROUP_SUPERVISE') ORDER BY id DESC LIMIT 30
               """, "ONTO_INST:"+code, scope.depotId());
         String priority = jdbc.queryForObject("SELECT properties->>'priority' FROM onto_object_instance WHERE instance_code=?",String.class,code);

@@ -185,7 +185,7 @@ public class WorkspaceActionService {
                 receipt.put("planId",r.formData().get("planId"));
             } else if ("ACTION_REPAIR_FEEDBACK".equals(r.actionCode())) {
                 updated=feedback(ctx,r,event,effective,versions);
-                detail="CLOSED".equals(updated.getStatus())?"维修回填完成，交接待办已解决":"已更新维修进度";
+                detail="CLOSED".equals(updated.getStatus())?"维修回填完成，工单已关闭":"已更新维修进度";
             } else throw new BizException(ErrorCode.BAD_REQUEST,"工作台暂不支持该操作");
         }
         rules.addAll(versions.keySet());

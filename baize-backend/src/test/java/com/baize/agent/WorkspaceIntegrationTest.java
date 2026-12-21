@@ -463,6 +463,8 @@ class WorkspaceIntegrationTest {
         var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();
         var fresh=detail(code,200);
         assertThat(fresh.path("plans")).hasSize(2);
+        assertThat(fresh.at("/graph/nodes").findValuesAsText("label"))
+                .anyMatch(label -> label.contains("电量")).noneMatch(label -> label.startsWith("RULE-"));
         assertThat(fresh.at("/graph/center/properties/dispatchNote").isMissingNode()).isTrue();
         assertThat(fresh.at("/graph/center/properties/repairProgress").isMissingNode()).isTrue();
         login("EMP_LI");
@@ -492,6 +494,9 @@ class WorkspaceIntegrationTest {
         assertThat(detail(code,200).at("/graph/center/status").asText()).isEqualTo("CLOSED");
         submit("ACTION_DISPATCH_WORKORDER",code,code+"-4",fields,403);
         var replay=call(get("/api/audit/replay").param("instanceCode",code),200).path("data");
+        assertThat(replay.at("/names/EMP_LI/title").asText()).contains("李师傅");
+        assertThat(replay.at("/names/AST-WEST-88295/title").asText()).contains("88295");
+        assertThat(replay.path("names").findValuesAsText("title")).anyMatch(title -> title.contains("电量"));
         assertThat(replay.toString()).contains("RULE-SAFE-01","RULE-MAINT-08","RESOLVED","receiptNo")
                 .doesNotContain("requestHash","repairProgress");
         var kpi=call(get("/api/audit/performance").param("days","7"),200);
@@ -636,6 +641,20 @@ class WorkspaceIntegrationTest {
         assertThat(detail(code,200).at("/graph/nodes").toString()).doesNotContain("INELIGIBLE");
         var accepted=submit("ACTION_DISPATCH_WORKORDER",code,code+"-ok",fields,200);
         assertThat(accepted.at("/data/ruleVersions/RULE-P0-SOC").asInt()).isEqualTo(3);
+        // An updated definition cannot replace the version used by the receipt.
+        var oldName=jdbc.queryForObject("SELECT rule_name FROM rule_definition WHERE rule_code='RULE-SAFE-01'",String.class);
+        var key="RULE-SAFE-01@"+accepted.at("/data/ruleVersions/RULE-SAFE-01").asInt();
+        jdbc.update("UPDATE rule_definition SET rule_name='更新后的派车要求' WHERE rule_code='RULE-SAFE-01'");
+        login("EMP_WANG");
+        var replay=call(get("/api/audit/replay").param("instanceCode",code),200).path("data");
+        assertThat(replay.path("names").path(key).path("title").asText()).isEqualTo(oldName);
+        var ledger=call(get("/api/audit/ledger").param("q",code),200).path("data");
+        assertThat(ledger.path("names").path(key).path("title").asText()).isEqualTo(oldName);
+        assertThat(ledger.path("items").get(0).has("versions")).isFalse();
+        jdbc.update("UPDATE sys_role SET default_kb_ids='[]'::jsonb WHERE role_code='GROUP_SUPERVISOR'");
+        login("EMP_WANG");
+        var limited=call(get("/api/audit/replay").param("instanceCode",code),200).path("data");
+        assertThat(limited.path("names").has(key)).isFalse();
     }
 
     @Test @Transactional void reviewIsMandatoryAndEachSheetImportsOnceWithItsOwnFields() throws Exception {
@@ -747,5 +766,64 @@ class WorkspaceIntegrationTest {
         } finally {
             call(delete(path),200);
         }
+    }
+
+    private String restartTransitDemo() throws Exception {
+        return call(post("/api/workspace/demo/incident").param("resetPrevious","true"),200)
+                .at("/data/instanceCode").asText();
+    }
+
+    @Test @Transactional void restartingTransitDemoReleasesCarCancelsHandoverAndPreservesAudit() throws Exception {
+        login("EMP_ZHANG");
+        // Reproduce a legacy water rule published to GENERAL in an existing demo database.
+        jdbc.update("""
+            UPDATE rule_definition SET industry_domain='GENERAL',target_object_type=NULL,
+                spel_expression='#incident.pressureMpa != null && #incident.pressureMpa < 0.28 && #incident.durationMin >= 3'
+            WHERE rule_code='RULE-WATER-07'
+            """);
+        String first=restartTransitDemo();
+        var fields=Map.of("planId","PLAN_A","resource","AST-WEST-88295","assigneeCode","EMP_LI","priority","HIGH");
+        submit("ACTION_DISPATCH_WORKORDER",first,first+"-first",fields,200);
+        String status="SELECT status FROM onto_object_instance WHERE instance_code=?";
+        assertThat(jdbc.queryForObject(status,String.class,"AST-WEST-88295")).isEqualTo("RESERVED");
+        assertThat(detail(first,200).at("/graph/pendingTodos")).hasSize(1);
+        login("EMP_LI");
+        call(post("/api/workspace/demo/incident").param("resetPrevious","true"),403);
+        assertThat(jdbc.queryForObject(status,String.class,"AST-WEST-88295")).isEqualTo("RESERVED");
+        login("EMP_ZHANG");
+        var next=restartTransitDemo();
+        assertThat(next).isNotEqualTo(first);
+        assertThat(jdbc.queryForObject(status,String.class,first)).isEqualTo("DEMO_RESET");
+        assertThat(jdbc.queryForObject(status,String.class,next)).isEqualTo("OPEN");
+        assertThat(jdbc.queryForObject(status,String.class,"AST-WEST-88295")).isEqualTo("STANDBY");
+        assertThat(jdbc.queryForObject("SELECT status FROM handover_todo WHERE related_instance_code=?",String.class,first)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_log WHERE target_resource=? AND event_type='DEMO_RESET'",Integer.class,"ONTO_INST:"+first)).isOne();
+        assertThat(call(get("/api/workspace/bootstrap").param("scopeId",WEST),200).at("/data/events").toString())
+                .contains(next,"INC-WEST-2026-002").doesNotContain(first);
+        assertThat(detail(next,200).at("/graph/nodes").toString()).contains("STANDBY").doesNotContain("INELIGIBLE");
+        submit("ACTION_DISPATCH_WORKORDER",next,next+"-second",fields,200);
+        login("EMP_LI");
+        submit("ACTION_REPAIR_FEEDBACK",first,first+"-stale",Map.of("repairProgress","旧窗口"),409);
+        assertThat(jdbc.queryForObject(status,String.class,"AST-WEST-88295")).isEqualTo("RESERVED");
+        login("EMP_ZHANG");
+        var third=restartTransitDemo();
+        submit("ACTION_DISPATCH_WORKORDER",third,third+"-b",
+                Map.of("planId","PLAN_B","assigneeCode","EMP_LI","priority","HIGH"),200);
+    }
+
+    @Test @Transactional void resetDoesNotFreeAnAssetHeldByOrdinaryOrder() throws Exception {
+        login("EMP_ZHANG");
+        var first=restartTransitDemo();
+        submit("ACTION_DISPATCH_WORKORDER",first,first+"-a",
+                Map.of("planId","PLAN_A","resource","AST-WEST-88295","assigneeCode","EMP_LI","priority","HIGH"),200);
+        jdbc.update("""
+            UPDATE onto_object_instance SET status='IN_PROGRESS',
+                properties=properties||'{"backupAssetCode":"AST-WEST-88295"}'::jsonb
+            WHERE instance_code='INC-WEST-2026-002'
+            """);
+        restartTransitDemo();
+        String status="SELECT status FROM onto_object_instance WHERE instance_code=?";
+        assertThat(jdbc.queryForObject(status,String.class,"INC-WEST-2026-002")).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject(status,String.class,"AST-WEST-88295")).isEqualTo("RESERVED");
     }
 }

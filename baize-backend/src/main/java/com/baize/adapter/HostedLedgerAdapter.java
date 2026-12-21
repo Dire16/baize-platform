@@ -43,7 +43,7 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
                 SELECT instance_code, object_type_code, industry_domain, title, status, severity,
                        depot_id, depot_name, owner_id, source_mode, external_ref_no, properties::text AS props
                 FROM onto_object_instance
-                WHERE 1=1
+                WHERE NOT (object_type_code='Incident' AND status='DEMO_RESET')
                 """);
         List<Object> args = new ArrayList<>();
 

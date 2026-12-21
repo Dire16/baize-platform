@@ -33,7 +33,7 @@
           <summary class="cursor-pointer font-medium">接收名单（{{draft.people.length}} 人）</summary>
           <ul class="max-h-40 overflow-auto">
             <li v-for="person in draft.people" :key="person.code" class="mt-2">
-              {{person.name}} · {{person.site}} <span class="text-slate-500">{{person.code}}</span>
+              <BusinessLink :info="{title:person.name,kind:'填报人',code:person.code,description:person.site}"/> · {{person.site}}
             </li>
           </ul>
         </details>
@@ -48,6 +48,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import BusinessLink from '@/components/BusinessLink.vue'
 import {computed,onMounted,ref} from 'vue'
 import http,{type ApiResponse,extractErrorMessage} from '@/api/http'
 import {useModels} from '@/stores/models'

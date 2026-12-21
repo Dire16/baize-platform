@@ -19,7 +19,9 @@ export interface BusinessForm {
   dateRange:boolean
   fields:{name:string; label:string; type:string; required:boolean; options:{value:string;label:string}[]}[]
 }
+export interface RecordName {code:string;title:string;reference?:string}
 interface Decision {
+  recordNames?:RecordName[]
   recipient?:string
   content?:string
   batchId?:string

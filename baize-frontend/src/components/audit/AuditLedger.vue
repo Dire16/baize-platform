@@ -33,31 +33,31 @@
     <div>
      <h4>越权次数前五 <small>按工号统计</small></h4>
      <button v-for="u in data.ranking" :key="u.code" class="flex items-center justify-between w-full mt-2 text-xs hover:text-blue-700"
-      @click="filter.operator=u.code;category('blocked')"><span>{{u.name}}　<code>{{u.code}}</code></span><b>{{u.hits}} 次</b></button>
+      @click="filter.operator=u.code;category('blocked')"><span>{{u.name}}</span><b>{{u.hits}} 次</b></button>
      <p v-if="!data.ranking.length" class="quiet mt-3">暂无记录</p>
     </div>
    </div>
    <div class="tools py-3 px-4">
     <button v-for="(v,k) in categories" :key="k" :class="filter.category===k?'mark':'quiet'" @click="category(String(k))">{{v}}</button>
-    <button v-if="filter.operator" class="link" @click="filter.operator='';load()">{{filter.operator}} ×</button>
+    <button v-if="filter.operator" class="link" @click="filter.operator='';load()">{{data.ranking.find(u=>u.code===filter.operator)?.name||data.items.find(r=>r.operatorCode===filter.operator)?.operatorName||'已选人员'}} ×</button>
     <button v-if="filter.reason" class="link" @click="filter.reason='';load()">{{name(filter.reason)}} ×</button>
    </div>
    <p v-if="loading" class="blank">正在查询记录…</p>
    <div v-else class="overflow-x-auto">
     <table class="min-w-[730px]">
-     <thead><tr><th class="w-36">时间 / 追踪号</th><th class="w-44">操作人 / 部门</th><th class="w-32">结果 / 类型</th><th>操作摘要与依据</th></tr></thead>
+     <thead><tr><th class="w-36">时间 / 凭证</th><th class="w-44">操作人 / 部门</th><th class="w-32">结果 / 类型</th><th>操作摘要与依据</th></tr></thead>
      <tbody>
       <tr v-for="l in data.items" :key="l.id">
-       <td>{{stamp(l.createdAt)}}<br><code>{{l.traceId}}</code></td>
+       <td>{{stamp(l.createdAt)}}<br><BusinessLink :info="{kind:'审计记录',title:'操作凭证',description:[stamp(l.createdAt),l.operatorName,name(l.eventType),l.decisionResult==='ALLOWED'?'通过':'拒绝'].join(' · '),code:l.traceId}"/></td>
        <td><button class="link" @click="filter.operator=l.operatorCode;load()">{{l.operatorName}}</button>
         <div>{{l.department||'—'}}</div><small>{{roles(l)}}</small></td>
        <td><b :class="l.decisionResult==='ALLOWED'?'text-emerald-700':'text-red-700'">{{l.decisionResult==='ALLOWED'?'通过':'拒绝'}}</b>
-        <div>{{name(l.eventType)}}</div><code>{{l.denyCode}}</code></td>
-       <td>{{l.detailMessage}}
-        <div><code>{{l.targetResource}}</code>
+        <div>{{name(l.eventType)}}</div><BusinessLink v-if="l.denyCode" :info="lookup(l.denyCode)"/></td>
+       <td><BusinessText :text="l.detailMessage" :names="rowNames(l)"/>
+        <div><BusinessLink v-if="l.targetResource" :info="{title:l.resourceName||'操作对象',kind:name(l.eventType),description:l.resourceName?'本次操作关联的业务记录。':'本次操作涉及的功能或数据。',code:l.code||l.targetResource}"/>
          <RouterLink v-if="l.code" class="link ml-3" :to="{path:'/audit',query:{instanceCode:l.code}}">复盘</RouterLink>
         </div>
-        <small v-if="l.citedRuleCodes!=='[]'">规章 {{JSON.parse(l.citedRuleCodes).join('、')}}</small>
+        <small v-if="l.citedRuleCodes!=='[]'">规章 <BusinessLink v-for="id in JSON.parse(l.citedRuleCodes)" :key="id" class="mr-2" :info="lookup(l.ruleKeys?.[id]||id,data.names)"/></small>
        </td>
       </tr>
      </tbody>
@@ -76,12 +76,23 @@
 <script setup lang="ts">
 import {computed,reactive,watch} from 'vue'
 import {useRead,stamp,name,type Page} from './review'
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {lookup,type Names} from '../business'
+function rowNames(l:RecordRow){
+ const names:Names={...data.value?.names}
+ if(l.operatorName)names[l.operatorCode]={kind:'操作人',title:l.operatorName,code:l.operatorCode,description:roles(l)}
+ if(l.code && l.resourceName)names[l.code]={kind:'关联记录',title:l.resourceName,code:l.code,description:name(l.eventType)}
+ return names
+}
 interface RecordRow{
+ resourceName?:string;ruleKeys?:Record<string,string>
  id:number;createdAt:string;traceId:string;operatorCode:string;operatorName:string;department:string;operatorRole:string
  roles:string;decisionResult:string;eventType:string;denyCode:string;detailMessage:string;targetResource:string;code?:string;citedRuleCodes:string
 }
 interface Count{code:string;name:string;hits:number}
 interface Ledger extends Page<RecordRow>{
+ names?:Names
  counts:Record<string,number>;roles:string[];departments:{code:string;name:string;parent?:string}[];ranking:Count[];reasons:Count[]
 }
 const props=defineProps<{revision:number}>()

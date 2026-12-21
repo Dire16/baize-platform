@@ -61,19 +61,21 @@ function switchScope(id:string) {
 }
 async function launch({id='',user}:{id?:string;user:string}){
   if (ws.switching || !ws.mayLeave()) return
-  if(id==='fresh' && !confirm('在城西台账新建一条待派演示事件？已有记录将保留。')) return
+  const restartTransit=id==='fresh' || id==='transit'
+  if(restartTransit && !confirm('重新开始城西公交派单演示？\n将归档未结束的公交演示事件，取消对应的交接提醒，释放仅由演示占用的备用车，再创建一条待派事件。\n普通工单和审计记录会保留。若要继续上次派单，请取消并切换到对应角色。')) return
   ws.switching=true
   try{
     ws.dirty=false
     if (user!==auth.currentUser?.userCode) await auth.switchRole(user,true)
     await ws.load()
     if(!ws.scope) throw Error(ws.error || '没有可用范围')
-    const domain=id==='water'?'WATER':['transit','fresh'].includes(id)?'TRANSIT':''
+    const domain=id==='water'?'WATER':restartTransit?'TRANSIT':''
     const target=domain ? ws.scopes.find(s=>s.industryDomain===domain && (id==='water'||s.depotId==='DEPOT_WEST')) : ws.scope
     if (!target) throw Error('该岗位暂无对应的演示数据域')
-    if(id==='fresh'){
-      const response=await http.post('/workspace/demo/incident')
+    if(restartTransit){
+      const response=await http.post('/workspace/demo/incident',null,{params:{resetPrevious:true}})
       id='event:'+response.data.data.instanceCode
+      auth.showToast('公交演示已重置，已新建待派事件 '+response.data.data.instanceCode,'success')
     }
     if(!id && user==='EMP_WANG') await router.push('/audit')
     else if(!id && user==='EMP_ZHAO') await router.push('/extraction')

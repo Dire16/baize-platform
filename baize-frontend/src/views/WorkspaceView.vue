@@ -24,7 +24,7 @@
             @start="change(undefined,$event)" @select="openChat" @created="projects.unshift($event)"
             @removed="removeProject" @renamed="renameProject" @edited="updateChat"/>
         </template>
-        <div v-else-if="error" class="notice">{{error}}<button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
+        <div v-else-if="error" class="notice"><BusinessText :text="error"/><button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
         <template v-else>
           <RouterLink v-if="tab==='待办' && auth.hasMenu('events')" to="/events" class="block px-2 py-2 text-xs text-blue-700">
             协同消息和工单 · {{auth.messageCount}} 条消息待办
@@ -32,7 +32,7 @@
           <button v-for="row in rows" :key="row.instanceCode" class="event" :class="{current:entry?.graph.center.instanceCode===row.instanceCode}"
             :disabled="submitting" @click="inspect(row)">
             <span class="flex items-center gap-2">
-              <b class="truncate" :title="row.title">{{row.properties.assetCode||row.instanceCode}}</b>
+              <b class="truncate" :title="row.title">{{row.properties.assetCode||row.title}}</b>
               <i class="ml-auto shrink-0" :class="{urgent:row.status==='OPEN'}">{{status(row.status)}}</i>
             </span>
             <span class="line-clamp-2 text-xs text-slate-500 leading-5 mt-1">{{row.title}}</span>
@@ -81,24 +81,25 @@
             <p v-else-if="m.task" class="text-xs text-slate-500">未发送，草稿已失效</p>
             <p v-if="m.attached" class="text-xs text-slate-500">本轮含临时附件，预览已过期</p>
             <div v-if="m.source" class="border-l-2 pl-3 leading-5 text-slate-600">
-              <div class="text-xs text-slate-500 mb-1">事件台账 · {{m.source.instanceCode}} · {{status(m.source.status)}}</div>
-              {{m.source.properties.faultSummary || m.source.title}}
+              <div class="text-xs text-slate-500 mb-1"><BusinessLink label="事件台账" :info="eventInfo(m.source)"/> · {{status(m.source.status)}}</div>
+              <BusinessText :text="m.source.properties.faultSummary || m.source.title" :names="directories[m.id]"/>
             </div>
             <details v-if="m.steps.length" class="steps text-xs text-slate-500">
               <summary class="cursor-pointer">
                 <LatticeLoader v-if="m.busy" :label="m.steps[m.steps.length-1]" :glow="false" :font-size="12" :cell-size="3" :show-timer="true"/>
                 <span v-else>{{m.error?'处理结束':'已完成 '+m.steps.length+' 步'}} · {{m.elapsed}}</span>
               </summary>
-              <div class="border-l pl-3 ml-1 mt-1 leading-6" v-for="(step,i) in m.steps" :key="i">{{step}}</div>
+              <div class="border-l pl-3 ml-1 mt-1 leading-6" v-for="(step,i) in m.steps" :key="i"><BusinessText :text="step" :names="directories[m.id]"/></div>
             </details>
-            <div v-if="m.model" class="flex items-center gap-2 text-xs text-slate-500">
+            <div v-if="m.model" class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span class="font-semibold text-blue-700">白泽 · {{m.model}}</span>
               <span v-if="m.objectType">{{m.objectType}}</span>
+              <BusinessLink v-if="m.traceId" :info="directories[m.id][m.traceId]"/>
               <span v-if="m.action&&!m.receipt">{{session.active===m.id?'待确认草稿':'已失效'}}</span>
             </div>
             <p v-if="m.recording" class="text-xs text-slate-500" role="status">正在保存处理结果…</p>
-            <p v-else-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap">{{m.text}}</p>
-            <p v-if="m.saveError && !m.busy" role="alert" class="text-xs text-red-700">保存失败 · {{m.saveError}}
+            <p v-else-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap"><BusinessText :text="m.text" :names="directories[m.id]"/></p>
+            <p v-if="m.saveError && !m.busy" role="alert" class="text-xs text-red-700">保存失败 · <BusinessText :text="m.saveError" :names="directories[m.id]"/>
               <button class="ml-2 underline" @click="persist(session,m)">重新保存</button>
             </p>
             <div v-if="m.choices?.length && m===session.messages[session.messages.length-1] && !m.busy"
@@ -114,31 +115,32 @@
             <div v-else-if="m.choices && !m.busy" class="text-xs text-slate-500">已继续对话，这组选项已失效</div>
             <details v-for="(doc,i) in m.documents" :key="i" class="evidence">
               <summary>依据 · {{doc.title}}</summary>
-              <p>{{doc.excerpt}}</p>
+              <p><BusinessText :text="doc.excerpt" :names="directories[m.id]"/></p>
             </details>
-            <p v-if="m.advice" class="text-xs text-slate-500">{{m.advice}}</p>
-            <p v-if="m.error" role="alert" class="text-red-700 bg-red-50 p-3 rounded-lg">{{m.error}}
+            <p v-if="m.advice" class="text-xs text-slate-500"><BusinessText :text="m.advice" :names="directories[m.id]"/></p>
+            <p v-if="m.error" role="alert" class="text-red-700 bg-red-50 p-3 rounded-lg"><BusinessText :text="m.error" :names="directories[m.id]"/>
               <button v-if="!running && m.target" class="ml-2 underline" @click="send(m.question,[],m.target)">重试分析</button>
               <button v-else-if="!running&&!m.choices" class="ml-2 underline" @click="composer?.restore(m.question)">重新编辑</button>
             </p>
-            <button v-for="r in m.candidates" :key="r.instanceCode" class="bz-card bz-card-interactive p-3 text-left block w-full" @click="inspect(r)">
-              {{r.title}} · {{status(r.status)}}<small class="block text-slate-500">{{r.instanceCode}}</small>
-            </button>
+            <div v-for="r in m.candidates" :key="r.instanceCode" class="bz-card p-3 flex flex-wrap gap-2 items-center">
+              <BusinessLink :info="eventInfo(r)"/><small>{{status(r.status)}}</small>
+              <button class="text-blue-700 ml-auto text-xs" @click="inspect(r)">分析事件 →</button>
+            </div>
             <template v-if="m.entry">
               <div class="flex flex-wrap gap-2 text-xs text-slate-500">
-                <span v-if="!m.source">{{m.entry.graph.center.instanceCode}}</span>
+                <BusinessLink v-if="!m.source" :info="eventInfo(m.entry.graph.center)"/>
                 <span v-if="!m.source">{{status(m.entry.graph.center.status)}}</span>
                 <span v-if="m.entry.priority">{{m.entry.priority==='URGENT'?'特急':'高优'}}</span>
-                <span>{{m.entry.graph.center.externalRefNo}}</span>
+                <BusinessLink v-if="m.entry.graph.center.externalRefNo" :info="orderInfo(m.entry.graph.center.externalRefNo,m.entry.graph.center.title)"/>
                 <RouterLink v-if="auth.hasMenu('audit')" :to="{path:'/audit',query:{instanceCode:m.entry.graph.center.instanceCode}}" class="text-blue-700">一键复盘 →</RouterLink>
               </div>
               <details v-if="m.entry.graph.experiences.length" class="evidence">
                 <summary>相关经验 · {{m.entry.graph.experiences.length}}</summary>
-                <p v-for="exp in m.entry.graph.experiences" :key="exp.experienceTitle">{{exp.contributorName}} · {{exp.experienceContent}}</p>
+                <p v-for="exp in m.entry.graph.experiences" :key="exp.experienceTitle">{{exp.contributorName}} · <BusinessText :text="exp.experienceContent" :names="directories[m.id]"/></p>
               </details>
               <details v-if="m.entry.graph.nodes.some(n=>n.category==='rule')" class="evidence">
                 <summary>适用规章</summary>
-                <p v-for="rule in m.entry.graph.nodes.filter(n=>n.category==='rule')" :key="rule.id">{{rule.label}} · {{rule.subtitle}}</p>
+                <p v-for="rule in m.entry.graph.nodes.filter(n=>n.category==='rule')" :key="rule.id"><BusinessLink :info="nodeInfo(rule)"/></p>
               </details>
               <div v-if="m.entry.plans.length&&!m.action" class="grid gap-2">
                 <button v-for="p in m.entry.plans" :key="p.planId" class="bz-card text-left p-3 hover:border-blue-300"
@@ -147,7 +149,7 @@
                   <span class="mt-1 block text-xs text-slate-500">配置估算 · {{p.metrics.map(x=>x.label+' '+x.value+x.unit).join(' · ')}}</span>
                 </button>
               </div>
-              <p v-if="m.entry.graph.center.properties.repairProgress" class="text-xs text-slate-600">进度 · {{m.entry.graph.center.properties.repairProgress}}</p>
+              <p v-if="m.entry.graph.center.properties.repairProgress" class="text-xs text-slate-600">进度 · <BusinessText :text="m.entry.graph.center.properties.repairProgress" :names="directories[m.id]"/></p>
             </template>
             <ActionForm v-if="m.action" :entry="m.action==='ACTION_DISPATCH_WORKORDER'?m.entry:withoutPlans(m.entry)"
               :action="m.action" :draft="m.draft" :form="m.form" :request-id="m.requestId!" :decision-trace="m.traceId" :receipt="m.receipt" :disabled="session.active!==m.id || running" @resource="session.resource=$event" @submitting="submitting=$event"
@@ -165,7 +167,7 @@
           <button v-if="auth.hasMenu('events') && !auth.currentUser?.sodReadonly" class="bz-btn-ghost h-8 px-3" @click="send('下发表单')">下发表单</button>
           <button class="bz-btn-ghost h-8 px-3" @click="composer?.restore('查询制度 ')">查询制度</button>
         </div>
-        <p v-if="error" class="text-center text-red-700 text-xs mt-2">{{error}} <button @click="reload()">重试</button></p>
+        <p v-if="error" class="text-center text-red-700 text-xs mt-2"><BusinessText :text="error"/> <button @click="reload()">重试</button></p>
       </div>
     </section>
     <aside class="map bz-surface" v-if="entry" :class="{opened:drawer==='map'}">
@@ -191,7 +193,12 @@ import SendTask,{type TaskDraft} from '@/components/workspace/SendTask.vue'
 import ChatList,{type Chat,type Project} from '@/components/workspace/ChatList.vue'
 import FormDispatch from '@/components/workspace/FormDispatch.vue'
 
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {eventInfo,orderInfo,nodeInfo,entryNames,type Names} from '@/components/business'
+import type {RecordName} from '@/api/workspaceDecision'
 interface Message {
+  recordNames?:RecordName[]
   task?:TaskDraft; attached?:boolean; saveError?:string; recording?:boolean
   batchId?:string
   distribute?:boolean
@@ -205,6 +212,30 @@ interface Session extends Chat {messages:Message[];entry?:Entry;resource?:string
 const models=useModels()
 const auth=useAuthStore(), ws=useWorkspace(), route=useRoute()
 const events=ref<Incident[]>([]),todos=ref<{instanceCode:string;title:string}[]>([])
+const businessRecords=computed(()=>{
+  const names:Names=Object.create(null)
+  for(const e of events.value)addEvent(names,e)
+  for(const scope of ws.scopes)names[scope.id]={kind:'业务范围',title:scope.name,description:'本次查询或办理所在的业务范围。',code:scope.id}
+  return names
+})
+function addEvent(names:Names,e:Incident){
+  names[e.instanceCode]=eventInfo(e)
+  if(e.externalRefNo)names[e.externalRefNo]=orderInfo(e.externalRefNo,e.title)
+}
+const directories=computed(()=>Object.fromEntries(session.value.messages.map(m=>[m.id,directory(m)])))
+function directory(m:Message){
+  const focused=m.entry || (m.focusCode===entry.value?.graph.center.instanceCode?entry.value:undefined)
+  const names:Names={...businessRecords.value,...entryNames(focused)}
+  if(m.source)addEvent(names,m.source)
+  for(const e of m.candidates||[])addEvent(names,e)
+  for(const r of m.recordNames||[]){
+    if(names[r.code])continue
+    names[r.code]={kind:m.objectType||'台账记录',title:r.title,description:'本次查询返回的台账记录。',code:r.code}
+    if(r.reference)names[r.reference]=orderInfo(r.reference,r.title)
+  }
+  if(m.traceId)names[m.traceId]={kind:'白泽建议',title:'本次分析',description:[m.model,m.question].filter(Boolean).join(' · '),code:m.traceId}
+  return names
+}
 const tabs=['会话','待办','事件'],tab=ref('会话'),drawer=ref('')
 const rows=computed(()=>tab.value==='待办'?events.value.filter(r=>todos.value.some(t=>t.instanceCode===r.instanceCode)):events.value)
 const canLeave=computed(()=>auth.currentUser?.allowedActions.some(a=>['ALL','ACTION_OA_LEAVE'].includes(a)))
@@ -393,8 +424,8 @@ async function reload(initial=false){
         void send('请核对这张工单的当前进度和待补项，我要回填维修进度。',[],record)
       }else if(record)inspect(record,command.startsWith('event:') || route.query.actionCode==='ACTION_DISPATCH_WORKORDER'?'fresh':undefined)
       else error.value='当前数据域未找到该事件'
-    }else if(command==='transit'||command==='water'){
-      const domainEvents=events.value.filter(e=>e.properties.assetCode===(command==='water'?'PUMP-N1-02':'粤A·88210'))
+    }else if(command==='water'){
+      const domainEvents=events.value.filter(e=>e.properties.assetCode==='PUMP-N1-02')
       const record=domainEvents.find(e=>e.status==='OPEN')||domainEvents[0]
       if(record)inspect(record,command)
       else error.value='该数据域缺少演示样例'
@@ -420,7 +451,7 @@ function inspect(row:Incident,demo?:string){
   if(submitting.value||edited.value&&!ws.mayLeave())return
   stop();drawer.value='';edited.value=false
   const name=row.properties.assetCode||row.title
-  const question=demo==='fresh'||demo==='transit'
+  const question=demo==='fresh'
     ? '请分析 '+name+' 的告警，比选方案，优先减少乘客等待。若尚未派单，请拟一份派单草稿。'
     : '请分析 '+name+' 的当前状况，给出处置建议和我可以办理的下一步草稿。'
   void send(question,[],row,demo)
@@ -526,9 +557,8 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
     }
     m.choices=answer.choices
     m.attachmentText=answer.choices?.length?attachmentText:undefined
-    m.text=(detail?.assignees??[]).reduce((text,person)=>
-      text.split(person.userCode).join(person.displayName),answer.reply)
-    if(demo==='transit'&&target?.status!=='OPEN')m.advice='该样例已有派单记录。要演示新派单，请从「演示」选择「新建演示事件」。'
+    m.text=answer.reply
+    m.recordNames=answer.recordNames
     m.traceId=answer.traceId
     m.objectType=answer.objectType
     m.documents=answer.documents
@@ -537,7 +567,7 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
     for(const call of meta.calls){
       stage([call.phase==='route'?'请求识别':'建议生成',call.model,(call.elapsedMs/1000).toFixed(1)+' 秒',call.tokens?call.tokens+' tokens':''].filter(Boolean).join(' · '))
     }
-    stage('决策记录 · '+answer.traceId)
+    stage('已保存分析记录')
     if(meta.tool==='CLARIFY')return
     if(detail||action||answer.pending||current.messages.some(t=>t.id===current.active&&t.form)){
       if(edited.value&&!ws.mayLeave()){

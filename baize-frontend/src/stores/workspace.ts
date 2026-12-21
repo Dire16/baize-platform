@@ -8,7 +8,7 @@ export interface Incident {
   instanceCode: string; depotId: string; industryDomain: string; title: string; severity: string
   status: string; properties: Record<string, string>; authorizedActions: string[]; externalRefNo?: string
 }
-export interface GraphNode { id: string; label: string; subtitle: string; category: string; status: string }
+export interface GraphNode { version?:number; docRefNo?:string; id: string; label: string; subtitle: string; category: string; status: string }
 export interface GraphData {
   nodes: GraphNode[]; edges: {source: string; target: string; relation: string}[]
   center: Incident; experiences: {experienceTitle: string; experienceContent: string; contributorName: string}[]
@@ -17,7 +17,7 @@ export interface GraphData {
 export interface Plan { planId: string; title: string; metrics: {label: string; value: string; unit: string}[] }
 export interface Entry {
   graph: GraphData; plans: Plan[]; assignees: {userCode:string; displayName:string}[]
-  timeline: {detail:string; time:string; traceId:string}[]; priority: string
+  timeline: {operator?:string; type?:string; detail:string; time:string; traceId:string}[]; priority: string
 }
 export const useWorkspace = defineStore('workspace', () => {
   const auth = useAuthStore()

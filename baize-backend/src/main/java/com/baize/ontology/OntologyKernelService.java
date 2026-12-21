@@ -340,13 +340,13 @@ public class OntologyKernelService {
 
         // 中心节点：当前事件/对象
         nodes.add(graphNode(center.getInstanceCode(), center.getObjectTypeCode(),
-                strOr(center.getProperties().get("assetCode"), center.getInstanceCode()),
+                strOr(center.getProperties().get("assetCode"), center.getTitle()),
                 center.getTitle(), center.getStatus(), "center"));
 
         // 节点 2：归属场站（ABAC 数据域）
         String siteId = "SITE:" + center.getDepotId();
         nodes.add(graphNode(siteId, "Site", center.getDepotName(),
-                "ABAC 隔离域 · " + center.getDepotId(), "ISOLATED", "site"));
+                "本次事件所属场站，决定可调配的资源范围", "ISOLATED", "site"));
         edges.add(graphEdge(center.getInstanceCode(), siteId, "归属场站域"));
 
         // 节点 3：同场站达标备用资产（真实查库）
@@ -354,7 +354,7 @@ public class OntologyKernelService {
                 "Asset", Map.of("depotId", center.getDepotId(), "industryDomain", center.getIndustryDomain()), ctx);
         for (OntoObjectRecord asset : relatedAssets) {
             var assetNode=graphNode(asset.getInstanceCode(), "Asset",
-                    strOr(asset.getProperties().get("assetCode"), asset.getInstanceCode()),
+                    strOr(asset.getProperties().get("assetCode"), asset.getTitle()),
                     asset.getTitle() + " · " + strOr(asset.getProperties().get("socOrPressure"), ""),
                     asset.getStatus(), "asset");
             assetNode.put("soc",asset.getProperties().get("socOrPressure"));
@@ -386,7 +386,9 @@ public class OntologyKernelService {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("kbId", rs.getString("kb_id"));
                     m.put("ruleCode", rs.getString("rule_code"));
-                    m.put("ruleName", rs.getString("rule_name")+" v"+rs.getInt("rule_version")+" · "+rs.getString("original_text"));
+                    m.put("ruleName", rs.getString("rule_name"));
+                    m.put("version",rs.getInt("rule_version"));
+                    m.put("originalText",rs.getString("original_text"));
                     m.put("docRefNo", rs.getString("doc_ref_no"));
                     m.put("enforcementLevel", rs.getString("enforcement_level"));
                     m.put("boundActionCode", rs.getString("bound_action_code"));
@@ -397,16 +399,19 @@ public class OntologyKernelService {
             String rc = String.valueOf(rule.get("ruleCode"));
             boolean visible = ctx.hasAllScope(ctx.getAllowedKbIds()) || ctx.getAllowedKbIds().contains(rule.get("kbId"));
             if (visible && (center.getAuthorizedActions().contains(rule.get("boundActionCode")) || ctx.isSodReadonly())) {
-                nodes.add(graphNode(rc, "Rule", rc,
-                        String.valueOf(rule.get("ruleName")),
-                        String.valueOf(rule.get("enforcementLevel")), "rule"));
+                var node=graphNode(rc,"Rule",String.valueOf(rule.get("ruleName")),
+                        String.valueOf(rule.get("originalText")),String.valueOf(rule.get("enforcementLevel")),"rule");
+                node.put("version",rule.get("version"));
+                node.put("docRefNo",rule.get("docRefNo"));
+                nodes.add(node);
                 edges.add(graphEdge(center.getInstanceCode(), rc, "强制合规约束"));
             }
         }
 
         if (center.getExternalRefNo() != null && !center.getExternalRefNo().isBlank()) {
             String orderId = "ORDER:" + center.getExternalRefNo();
-            nodes.add(graphNode(orderId, "Order", center.getExternalRefNo(), center.getTitle(), center.getStatus(), "order"));
+            nodes.add(graphNode(orderId, "Order", "Incident".equals(center.getObjectTypeCode()) ? "维修工单" : "关联单据",
+                    center.getTitle(), center.getStatus(), "order"));
             edges.add(graphEdge(center.getInstanceCode(), orderId, "关联单据"));
         }
 

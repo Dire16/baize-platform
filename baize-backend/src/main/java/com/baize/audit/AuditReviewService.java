@@ -4,6 +4,7 @@ import com.baize.common.BizException;
 import com.baize.common.ErrorCode;
 import com.baize.security.UserContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,7 @@ public class AuditReviewService {
     private static final String CASES="""
         SELECT i.instance_code AS code,i.title,i.status,i.severity,i.depot_id AS depot,i.depot_name AS site,
                i.industry_domain AS domain,i.object_type_code AS kind,i.external_ref_no AS reference,
+               (SELECT domain_name FROM sys_industry_domain WHERE domain_code=i.industry_domain) AS "domainName",
                i.created_at AS started,i.updated_at AS updated,i.source_mode AS source
         FROM onto_object_instance i
         WHERE (i.object_type_code='Incident' OR left(i.instance_code,4)='REQ-') AND
@@ -47,6 +49,8 @@ public class AuditReviewService {
         SELECT l.id,l.trace_id AS "traceId",l.operator_code AS "operatorCode",l.operator_name AS "operatorName",
                l.operator_role AS "operatorRole",l.depot_id AS "depotId",l.created_at AS "createdAt",
                l.event_type AS "eventType",l.target_resource AS "targetResource",l.detail_message AS "detailMessage",
+               i.title AS "resourceName",
+               COALESCE(l.snapshot_payload->'_allRuleVersions',l.snapshot_payload->'ruleVersions','{}'::jsonb)::text AS versions,
                l.decision_result AS "decisionResult",l.deny_code AS "denyCode",l.cited_rule_codes::text AS "citedRuleCodes",
                COALESCE(l.snapshot_payload->>'_deptName',d.dept_name,l.depot_id) AS department,
                COALESCE(l.snapshot_payload->'_roleCodes',jsonb_build_array(l.operator_role))::text AS roles,
@@ -67,12 +71,19 @@ public class AuditReviewService {
     }
 
     private Map<String,Object> paginate(String sql, String order, Map<String,Object> p,int page,int size) {
+        return paginate(sql,order,p,page,size,row -> {});
+    }
+
+    private Map<String,Object> paginate(String sql,String order,Map<String,Object> p,int page,int size,
+                                         java.util.function.Consumer<Map<String,Object>> prepare) {
         long total=db.queryForObject("SELECT count(*) FROM ("+sql+") filtered",p,Long.class);
         long actual=Math.min(Math.max(1,page),Math.max(1,(total+size-1)/size));
         p.put("offset",(actual-1)*size);
         p.put("lim",size);
         var response=new LinkedHashMap<String,Object>();
-        response.put("items",db.queryForList(sql+" ORDER BY "+order+" LIMIT :lim OFFSET :offset",p));
+        var items=db.queryForList(sql+" ORDER BY "+order+" LIMIT :lim OFFSET :offset",p);
+        items.forEach(prepare);
+        response.put("items",items);
         response.put("total",total);
         response.put("page",actual);
         response.put("size",size);
@@ -121,18 +132,32 @@ public class AuditReviewService {
                     AND a.operator_code=l.operator_code AND a.snapshot_payload->>'decisionTrace'=l.trace_id))
             ORDER BY created_at,id
             """,p);
+        var versions = new HashMap<String,Integer>();
+        var staff = new HashSet<String>();
+        var assets = new HashSet<String>();
         for(var row:logs) {
             try {
                 var raw=json.readTree((String)row.remove("evidence"));
                 var fields=new LinkedHashMap<String,Object>();
                 for(String k:List.of("initialTitle","status","severity","fromStatus","actionCode","decisionTrace",
-                        "modelId","reasoningEffort","plans","planId","priority","resource","assigneeCode","receiptNo",
+                        "modelId","modelName","reasoningEffort","plans","planId","priority","resource","assigneeCode","receiptNo",
                         "_deptName","_roleCodes","draft","scopeId","calls")) {
                     if(raw.has(k)) fields.put(k,raw.get(k));
                 }
                 row.put("data",fields);
-                row.put("rules",json.readTree((String)row.get("rules")));
+                var rules=json.readTree((String)row.get("rules"));
+                row.put("rules",rules);
+                var recorded=raw.has("_allRuleVersions")?raw.path("_allRuleVersions"):raw.path("ruleVersions");
+                row.put("ruleKeys",ruleKeys(rules,recorded,versions));
+                for(var data:List.of(raw,raw.path("draft"))) {
+                    if (data.hasNonNull("assigneeCode")) staff.add(data.get("assigneeCode").asText());
+                    if (data.hasNonNull("resource")) assets.add(data.get("resource").asText());
+                }
                 var changes=json.readTree((String)row.remove("changes"));
+                for(String side:List.of("before","after")) {
+                    if(changes.path("assigneeCode").hasNonNull(side)) staff.add(changes.path("assigneeCode").get(side).asText());
+                    if(changes.path("resource").hasNonNull(side)) assets.add(changes.path("resource").get(side).asText());
+                }
                 var diff=new LinkedHashMap<String,Object>();
                 for(String k:List.of("planId","priority","resource","assigneeCode"))
                     if(changes.has(k)) diff.put(k,changes.get(k));
@@ -143,7 +168,65 @@ public class AuditReviewService {
             SELECT title,missing_field_name AS field,status,created_at AS started,resolved_at AS resolved
             FROM handover_todo WHERE related_instance_code=:code ORDER BY created_at,id
             """,p);
-        return Map.of("item",item,"logs",logs,"todos",todos);
+        var names=ruleNames(ctx,versions);
+        // Enrich only the identifiers actually present in this authorized replay, within its depot.
+        if(!staff.isEmpty()) db.query("""
+            SELECT user_code,display_name,role_name FROM sys_user_org
+            WHERE user_code IN (:staff) AND depot_id=:site
+            """,Map.of("staff",staff,"site",item.get("depot")),rs->{
+                names.put(rs.getString(1),Map.of("title",rs.getString(2),"kind","人员",
+                        "description",item.get("site")+" · "+rs.getString(3)));
+            });
+        if(!assets.isEmpty()) db.query("""
+            SELECT instance_code, title FROM onto_object_instance WHERE object_type_code='Asset'
+              AND instance_code IN (:assets) AND depot_id=:site AND industry_domain=:domain
+            """,Map.of("assets",assets,"site",item.get("depot"),"domain",item.get("domain")),rs->{
+                names.put(rs.getString(1),Map.of("title",rs.getString(2),"kind","调配资源",
+                        "description","本次方案涉及的场站资源。名称来自资产台账。"));
+            });
+        return Map.of("item",item,"logs",logs,"todos",todos,"names",names);
+    }
+
+    private Map<String,String> ruleKeys(JsonNode rules,JsonNode recorded,Map<String,Integer> versions) {
+        var keys=new LinkedHashMap<String,String>();
+        for(var rule:rules) {
+            String id=rule.asText();
+            int version=recorded.path(id).asInt(0);
+            String key=version>0?id+"@"+version:id;
+            keys.put(id,key);
+            versions.put(key,version);
+        }
+        return keys;
+    }
+
+    /** Missing versions show only a current reference. Never substitute current text for a missing snapshot. */
+    private Map<String,Object> ruleNames(UserContext ctx,Map<String,Integer> versions) {
+        Map<String,Object> names=new LinkedHashMap<>();
+        if (versions.isEmpty()) return names;
+        var codes=versions.keySet().stream().map(k->k.split("@",2)[0]).distinct().toList();
+        var historical=versions.values().stream().filter(v->v>0).distinct().toList();
+        db.query("""
+            SELECT r.rule_code,r.kb_id,r.rule_version,r.rule_name,r.original_text,r.doc_ref_no,true AS live
+            FROM rule_definition r WHERE r.rule_code IN (:codes)
+            UNION ALL
+            SELECT r.rule_code,h.snapshot->>'kb_id',h.version,h.snapshot->>'rule_name',
+                   h.snapshot->>'original_text',h.snapshot->>'doc_ref_no',false AS live
+            FROM rule_definition r JOIN rule_revision h ON h.rule_id=r.id
+            WHERE r.rule_code IN (:codes) AND h.version IN (:versions)
+            """,Map.of("codes",codes,"versions",historical.isEmpty()?List.of(-1):historical),rs->{
+                if (!ctx.hasAllScope(ctx.getAllowedKbIds()) && !ctx.getAllowedKbIds().contains(rs.getString(2))) return;
+                String code=rs.getString(1);
+                int version=rs.getInt(3);
+                var info=Map.of("title",rs.getString(4),"kind","业务规章","description",Objects.toString(rs.getString(5),""),
+                        "source",Objects.toString(rs.getString(6),""),"version",version,"code",code);
+                if (versions.containsKey(code+"@"+version)) names.put(code+"@"+version,info);
+                if (rs.getBoolean(7) && versions.containsKey(code)) {
+                    var current=new HashMap<String,Object>(info);
+                    current.put("currentOnly",true);
+                    names.put(code,current);
+                }
+            });
+        return names;
     }
 
     @Transactional
@@ -182,7 +265,17 @@ public class AuditReviewService {
                 OR :category='iam' AND left(l.event_type,4)='IAM_'
                 OR :category='action' AND l.event_type IN ('ACTION_EXEC','GROUP_SUPERVISE'))
             """;
-        var result=paginate(sql,"l.created_at DESC,l.id DESC",p,page,30);
+        var cited=new HashMap<String,Integer>();
+        var result=paginate(sql,"l.created_at DESC,l.id DESC",p,page,30,row->{
+            try {
+                var rules=json.readTree(Objects.toString(row.get("citedRuleCodes"),"[]"));
+                var versions=json.readTree((String)row.remove("versions"));
+                row.put("ruleKeys",ruleKeys(rules,versions,cited));
+            } catch (java.io.IOException e) {
+                throw new BizException(ErrorCode.INTERNAL_ERROR,"规章引用解析失败");
+            }
+        });
+        result.put("names",ruleNames(ctx,cited));
         result.put("counts",db.queryForMap("""
             SELECT count(*) AS total,count(*) FILTER(WHERE "eventType"='PERM_INTERCEPT') AS blocked,
                 count(*) FILTER(WHERE "eventType"='AUTH_FAILURE') AS login,
@@ -217,7 +310,7 @@ public class AuditReviewService {
         String stages="""
             WITH cases AS (
             """+CASES+"""
-                AND i.object_type_code='Incident' AND (:depot='' OR i.depot_id=:depot)
+                AND i.object_type_code='Incident' AND i.status<>'DEMO_RESET' AND (:depot='' OR i.depot_id=:depot)
                 AND i.created_at BETWEEN now()-2*:days*interval '1 day' AND now()
             ), stages AS (
                 SELECT c.code,c.title,c.site,c.status,c.started,

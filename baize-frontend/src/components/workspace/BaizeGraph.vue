@@ -25,7 +25,8 @@
           <g v-for="n in nodes" :key="n.id" :transform="'translate('+n.x+' '+n.y+')'" class="node" role="button" tabindex="0"
              :aria-label="n.label" :class="{center:n.category==='center',chosen:n.id===focus || n.id===activeResource}"
              @mouseenter="hover=n.id" @mouseleave="hover=''" @focus="hover=n.id" @blur="hover=''"
-             @click.stop="choose(n)" @dblclick="locate(n)" @keydown.enter.stop="selected=n.id">
+             aria-haspopup="dialog" @click.stop="choose(n,$event)" @dblclick="locate(n)"
+             @keydown.enter.stop.prevent="choose(n,$event)" @keydown.space.stop.prevent="choose(n,$event)">
             <title>{{n.label}} · {{n.subtitle}}</title>
             <g class="reveal">
               <circle v-if="n.category==='center'" r="30" class="halo"/>
@@ -42,11 +43,7 @@
         <button aria-label="放大" @click="scale(zoom*1.25)">＋</button>
       </div>
     </div>
-    <div v-if="tab==='白泽图' && detail" class="border-t px-4 py-3 text-xs leading-5 break-words overflow-auto max-h-[28%]">
-      <div class="flex justify-between gap-3 text-slate-800 font-semibold"><span>{{detail.label}}</span><button @click="selected=''" aria-label="关闭详情">×</button></div>
-      <p class="text-slate-500">{{detail.subtitle}}</p>
-      <p class="text-blue-700">{{lines.find(l=>l.b.id===selected)?.title}}</p>
-    </div>
+    <BusinessLink ref="card"/>
     <div v-if="tab==='关系'" class="p-3 text-xs overflow-y-auto">
       <p class="px-2 mb-2 text-slate-500">{{entry.graph.center.title}}</p>
       <button v-for="line in lines" :key="line.key" class="block w-full text-left p-2 rounded-lg hover:bg-slate-50"
@@ -62,7 +59,9 @@
       <div v-for="l in entry.timeline" :key="l.traceId" class="pl-3 pb-5 border-l relative">
         <i class="absolute top-1 -left-1 rounded-full bg-blue-600 h-2 w-2"></i>
         <time class="text-slate-400 tabular">{{new Date(l.time).toLocaleString()}}</time>
-        <p class="my-1 leading-5">{{l.detail}}</p><small class="text-slate-500">{{l.traceId}}</small>
+        <p class="my-1 leading-5"><BusinessText :text="l.detail" :names="directory"/></p>
+        <BusinessLink :info="{title:l.type?name(l.type)+'记录':'办理记录',kind:'办理凭证',code:l.traceId,
+          description:[l.operator,new Date(l.time).toLocaleString(),entry.graph.center.title].filter(Boolean).join(' · ')}"/>
       </div>
     </div>
   </section>
@@ -70,6 +69,11 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,onBeforeUnmount,nextTick,watch} from 'vue'
 import type {Entry,GraphNode} from '@/stores/workspace'
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {nodeInfo,entryNames,name,fragments} from '../business'
+const card=ref<InstanceType<typeof BusinessLink>>()
+const directory=computed(()=>entryNames(props.entry))
 const props=defineProps<{entry:Entry;activeResource?:string}>()
 const tabs=['白泽图','关系','记录']
 const tab=ref(tabs[0]), full=ref(false), surface=ref<HTMLElement>()
@@ -91,7 +95,11 @@ const icons:Record<string,string>={
 }
 type Point=GraphNode & {x:number;y:number}
 const nodes=computed<Point[]>(()=>{
-  const list=props.entry.graph.nodes
+  const list=props.entry.graph.nodes.map(node=>{
+    const label=nodeInfo(node).title
+    const subtitle=fragments(node.subtitle||'',directory.value).map(p=>typeof p==='string'?p:p.title).join('')
+    return {...node,label,subtitle}
+  })
   const count=Math.max(1,list.length-1), cols=Math.max(1,Math.ceil((count-2)/2))
   return list.map((node,i)=>{
     if(i===0)return {...node,x:0,y:0}
@@ -101,7 +109,7 @@ const nodes=computed<Point[]>(()=>{
     return {...node,x:(i%2?-1:1)*(Math.abs(row-(cols-1)/2)<.5?148:116),y:(row-(cols-1)/2)*116}
   })
 })
-const detail=computed(()=>nodes.value.find(n=>n.id===selected.value))
+
 const lines=computed(()=>props.entry.graph.edges.flatMap(e=>{
   const a=nodes.value.find(n=>n.id===e.source), b=nodes.value.find(n=>n.id===e.target)
   if(!a||!b)return []
@@ -140,6 +148,9 @@ async function goToNode(n:Point){
   await nextTick()
   surface.value?.focus()
   locate(n)
+  await nextTick()
+  const target=surface.value?.querySelectorAll('.node')[nodes.value.findIndex(p=>p.id===n.id)]
+  if(target)showNode(n,target)
 }
 function keys(e:KeyboardEvent){
   const actions:Record<string,()=>void>={'0':fit,'+':()=>scale(zoom.value*1.25),'=':()=>scale(zoom.value*1.25),'-':()=>scale(zoom.value/1.25),
@@ -148,7 +159,16 @@ function keys(e:KeyboardEvent){
 }
 const touches=new Map<number,{x:number;y:number}>()
 let dragged=false
-function choose(n:Point){if(!dragged)selected.value=n.id}
+function showNode(n:Point,target:Element){
+  selected.value=n.id
+  const info=nodeInfo(n)
+  const relation=lines.value.find(l=>l.b.id===n.id)?.title
+  if(relation)info.kind+=' · '+relation
+  card.value?.open(target,info)
+}
+function choose(n:Point,e:Event){
+  if(e instanceof KeyboardEvent || !dragged)showNode(n,e.currentTarget as Element)
+}
 function down(e:PointerEvent){
   if(e.button!==0)return
   if(!touches.size)dragged=false

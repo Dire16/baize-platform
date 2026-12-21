@@ -72,6 +72,10 @@ public class WorkspaceDecisionService {
             "([\\p{L}0-9· -]{1,24}(?:异响|故障|报警|漏水|过热|异常))[。！!？?]?");
     private static final Pattern EXPLICIT_GOAL = Pattern.compile(
             "查|处理|怎么|如何|为何|为什么|手册|规程|分析|原因|帮我|请|我要|建议");
+    private static final Pattern INSUFFICIENT_EVIDENCE = Pattern.compile(
+            "^(?:依据不足|未检索到|未找到|当前已授权(?:资料|文档|知识库)中?(?:不包含|未包含|没有|无))");
+    private static final Pattern INSUFFICIENT_FALLBACK = Pattern.compile(
+            "依据不足|未检索到相关文档|不包含.*相关文档|没有.*相关文档|无相关.*文档|未找到.*相关文档");
     private static final String ROUTE = """
             你是白泽，和用户自由对话。理解本轮意图，结合最近对话和未完成表单 pending，按语义从 catalog 匹配本体，再按需选择它的动作。别名和例句仅供参考，不是限制或用户事实。
             只返回 JSON {"tool":"","typeCode":"","actionCode":"","query":"","values":{},"duration":"","restart":false,"reply":""}。
@@ -93,9 +97,9 @@ public class WorkspaceDecisionService {
             """;
     private String decisionTask(String tool,List<String> actions){
         String task = switch (tool) {
-            case "KNOWLEDGE" -> "仅依据 documents 中相关的授权文档回答，注明文档名。按原顺序概括操作步骤并保留安全限制。依据不足时明确说明，禁止补编步骤、参数或派单方案。";
+            case "KNOWLEDGE" -> "仅依据 documents 中相关的授权文档回答，注明文档名，并在 citations 中填写实际引用的文档 id（多个用英文逗号分隔）。按原顺序概括操作步骤并保留安全限制。如果 documents 均与问题无关或依据不足，请明确说明，citations 填空字符串，禁止补编步骤、参数或派单方案。";
             case "INCIDENT" -> "分析当前事件。如果有备选方案，请依据最新要求比较乘客等待和费用，在 planId 填写推荐方案编号，并说明指标和取舍。";
-            case "QUERY" -> "根据可见记录回答问题，标明单号和数据来源，不得把台账快照当作实时状态，缺少数据时明确说明。";
+            case "QUERY" -> "根据可见记录回答问题，使用业务名称并说明数据来源，不得把台账快照当作实时状态，缺少数据时明确说明。";
             default -> "根据匹配结果回答问题，需要选择时请用户点选一项。";
         };
         if(actions.contains(FEEDBACK))task="分析当前进度，用户需要办理时拟维修回填草稿，不编造实测值。";
@@ -107,6 +111,7 @@ public class WorkspaceDecisionService {
         }
         var fields=new LinkedHashMap<String,String>();
         fields.put("reply","KNOWLEDGE".equals(tool)?"中文回答和文档出处":"100字以内中文建议和依据");
+        if("KNOWLEDGE".equals(tool))fields.put("citations","实际引用的文档 id，英文逗号分隔，如 D1,D2；依据不足或未引用任何文档时填空字符串");
         if("INCIDENT".equals(tool)&&!actions.contains(FEEDBACK))fields.put("planId","方案编号原值");
         if(!actions.isEmpty())fields.put("action","动作代码原值");
         if(actions.contains(FEEDBACK))fields.put("repairProgress","只摘录用户本轮明确描述的处置进度原文，没有则留空");
@@ -115,6 +120,8 @@ public class WorkspaceDecisionService {
             fields.put("assigneeCode","维修员编号原值");
             fields.put("priority","优先级代码");
         }
+        task += " reply 面向业务人员。用车牌、业务名称、规章名称和中文状态说明结果，姓名未知时使用岗位称呼，不写工具名、字段名、系统编号或内部查询过程。"
+                + "如用户明确索要编号，可引用资料中的原值。其他结构化字段仍须使用原始编码。";
         return task+" 只依据本轮实际资料，不推测规章时限。只返回一个扁平的 JSON 对象，所有值为字符串，不适用的字段填空字符串。格式为 "+json.valueToTree(fields);
     }
 
@@ -315,7 +322,8 @@ public class WorkspaceDecisionService {
                     var assets=new ArrayList<Map<String,String>>();
                     var rules=new ArrayList<String>();
                     for(JsonNode node:graph.path("nodes")){
-                        if ("rule".equals(field(node,"category"))) rules.add(field(node,"subtitle"));
+                        if ("rule".equals(field(node,"category"))) rules.add(field(node,"label")+"（第"
+                                +node.path("version").asText()+"版）"+field(node,"subtitle"));
                         if ("asset".equals(field(node,"category")) && "STANDBY".equals(field(node,"status"))){
                             standby.add(field(node,"id"));
                             assets.add(Map.of("id",field(node,"id"),"description",field(node,"subtitle")));
@@ -359,11 +367,15 @@ public class WorkspaceDecisionService {
             }
             case "KNOWLEDGE" -> {
                 progress.accept("在已授权知识库检索手册、规程和制度");
-                var hits=knowledge.queryAuthorizedChunks(query,scope.industryDomain(),ctx).stream().limit(3)
-                        .map(c->Map.of("title",clip(c.get("docTitle"),150),"excerpt",clip(c.get("content"),600))).toList();
+                var raw=knowledge.queryAuthorizedChunks(query,scope.industryDomain(),ctx).stream().limit(3).toList();
+                var hits=new ArrayList<Map<String,String>>();
+                for(int i=0;i<raw.size();i++){
+                    var c=raw.get(i);
+                    hits.add(Map.of("id","D"+(i+1),"title",clip(c.get("docTitle"),150),"excerpt",clip(c.get("content"),600)));
+                }
                 facts.put("documents",hits);
-                result.put("documents",hits);
                 if(hits.isEmpty()){
+                    result.put("documents",List.of());
                     return finish(result,ctx,scope,target,tool,typeCode,calls,
                             "当前数据域的已授权知识库中未检索到相关文档。请核对数据域和知识库权限，或补充设备型号、故障码等关键词。",
                             "","",Map.of());
@@ -385,6 +397,8 @@ public class WorkspaceDecisionService {
                 facts.put("source","当前可见的本地台账快照，不代表外部实时状态");
                 facts.put("count",matches.size());
                 facts.put("records",matches.stream().limit(15).toList());
+                result.put("recordNames",matches.stream().limit(15).map(m->Map.of(
+                        "code",m.get("code"),"title",m.get("title"),"reference",m.get("reference"))).toList());
             }
             case "REPLY" -> { }
             default -> throw invalid();
@@ -405,6 +419,11 @@ public class WorkspaceDecisionService {
         JsonNode answer=calls.get(calls.size()-1).value();
         String reply=field(answer,"reply"), action=field(answer,"action"), plan=field(answer,"planId");
         if(reply.isEmpty())throw invalid("缺少建议正文");
+        if("KNOWLEDGE".equals(tool)){
+            @SuppressWarnings("unchecked")
+            var candidates=(List<Map<String,String>>)facts.getOrDefault("documents",List.of());
+            result.put("documents",citedDocuments(candidates,answer,reply));
+        }
         if(!action.isEmpty()&&!actions.contains(action))throw invalid("建议动作不可用");
         if(!plan.isEmpty()&&!plans.contains(plan))throw invalid("建议方案不可用");
         var draft=new LinkedHashMap<String,String>();
@@ -493,6 +512,7 @@ public class WorkspaceDecisionService {
         var meta=Map.of("typeCode",typeCode,"providerId",target.providerId(),"modelId",target.modelId(),"reasoningEffort",target.effort(),"tool",tool,"action",action,"planId",plan,"scopeId",scope.id(),
                 "calls",calls.stream().map(c->Map.of("phase",c.phase(),"model",c.model(),"elapsedMs",c.ms(),"tokens",c.tokens())).toList());
         var evidence=new LinkedHashMap<String,Object>(meta);
+        evidence.put("modelName",target.name());
         var rules=new ArrayList<String>();
         String resource="WORKSPACE_DECISION:"+tool;
         if (result.containsKey("entry")) {
@@ -505,8 +525,13 @@ public class WorkspaceDecisionService {
                 evidence.put("plans",entry.path("plans"));
                 if(entry.hasNonNull("ruleFingerprint")) evidence.put("ruleFingerprint",entry.get("ruleFingerprint").asText());
                 evidence.put("draft",draft);
-                for (var node:entry.at("/graph/nodes"))
-                    if ("rule".equals(field(node,"category"))) rules.add(field(node,"id"));
+                var versions=new LinkedHashMap<String,Integer>();
+                for (var node:entry.at("/graph/nodes")) {
+                    if (!"rule".equals(field(node,"category"))) continue;
+                    rules.add(field(node,"id"));
+                    if (node.hasNonNull("version")) versions.put(field(node,"id"),node.get("version").asInt());
+                }
+                evidence.put("ruleVersions",versions);
             }
         }
         String trace=audit.recordAllowed(ctx,"QUERY_TRACE",resource,
@@ -532,6 +557,47 @@ public class WorkspaceDecisionService {
         var value=llm.parseJsonContent(response.content()).filter(JsonNode::isObject)
                 .orElseThrow(()->invalid("正文不是有效的 JSON 对象"));
         return new Call(value,response.model(),response.totalTokens(),response.elapsedMs(),phase);
+    }
+
+    private List<Map<String,String>> citedDocuments(List<Map<String,String>> candidates,JsonNode answer,String reply){
+        if(candidates.isEmpty() || INSUFFICIENT_EVIDENCE.matcher(reply).find()) return List.of();
+        if(answer.has("citations")){
+            var tokens=new LinkedHashSet<String>();
+            JsonNode node=answer.get("citations");
+            if(node.isArray()){
+                for(JsonNode item:node) collectCitationTokens(item.asText(""),tokens);
+            } else {
+                collectCitationTokens(node.asText(""),tokens);
+            }
+            if(tokens.isEmpty()) return List.of();
+            return candidates.stream()
+                    .filter(doc->matchesCitation(doc,tokens))
+                    .map(doc->Map.of("title",doc.get("title"),"excerpt",doc.get("excerpt")))
+                    .toList();
+        }
+        if(INSUFFICIENT_FALLBACK.matcher(reply).find()) return List.of();
+        return candidates.stream()
+                .map(doc->Map.of("title",doc.get("title"),"excerpt",doc.get("excerpt")))
+                .toList();
+    }
+
+    private void collectCitationTokens(String raw,Set<String> tokens){
+        if(raw==null || raw.isBlank()) return;
+        for(String part:raw.split("[,，、;；\\s]+")){
+            String token=part.strip().replaceAll("^[《「【\\[]|[》」】\\]]$","");
+            if(token.isEmpty() || Set.of("无","none","null","n/a").contains(token.toLowerCase(Locale.ROOT))) continue;
+            tokens.add(token);
+        }
+    }
+
+    private boolean matchesCitation(Map<String,String> doc,Set<String> tokens){
+        String id=Objects.toString(doc.get("id"),"");
+        String num=id.startsWith("D")?id.substring(1):id;
+        String title=Objects.toString(doc.get("title"),"");
+        for(String token:tokens){
+            if(token.equalsIgnoreCase(id) || (!num.isEmpty() && token.equals(num)) || token.equals(title)) return true;
+        }
+        return false;
     }
 
     private boolean permitted(UserContext ctx,OntoObjectRecord event,String action){

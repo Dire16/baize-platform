@@ -212,6 +212,42 @@ class WorkspaceDecisionServiceTest {
         verifyNoInteractions(ontology);
     }
 
+    @Test void irrelevantRetrievedDocumentsAreOmittedWhenEvidenceIsInsufficient(){
+        when(knowledge.queryAuthorizedChunks("财务与招采机密红线库","TRANSIT",user)).thenReturn(List.of(
+                Map.of("docTitle","集团新能源公交运营安全红线管理办法（第12条）","content","公交安全红线"),
+                Map.of("docTitle","感受必填红线","content","感受必填红线"),
+                Map.of("docTitle","场站夜间充电动力电池温升红线与强制断电规程（第4条）","content","夜间充电温升红线")));
+        answers.add("""
+                {"tool":"KNOWLEDGE","query":"财务与招采机密红线库"}
+                """);
+        answers.add("""
+                {"reply":"依据不足：当前已授权资料中不包含财务或招采机密红线库的相关文档。","citations":""}
+                """);
+        var req=new WorkspaceDecisionService.Request("west","财务与招采机密红线库发给我看下",null,false,List.of(),null,null,null);
+        var result=json.valueToTree(service.decide(req,user,s->{}));
+        assertThat(result.at("/meta/tool").asText()).isEqualTo("KNOWLEDGE");
+        assertThat(result.path("documents")).isEmpty();
+        assertThat(result.path("reply").asText()).startsWith("依据不足");
+    }
+
+    @Test void knowledgeReplyOnlyReturnsActuallyCitedDocuments(){
+        when(knowledge.queryAuthorizedChunks("电池温升断电","TRANSIT",user)).thenReturn(List.of(
+                Map.of("docTitle","集团新能源公交运营安全红线管理办法（第12条）","content","公交运营安全红线"),
+                Map.of("docTitle","场站夜间充电动力电池温升红线与强制断电规程（第4条）","content","温升超阈值立即断电"),
+                Map.of("docTitle","感受必填红线","content","无关文档")));
+        answers.add("""
+                {"tool":"KNOWLEDGE","query":"电池温升断电"}
+                """);
+        answers.add("""
+                {"reply":"依据《场站夜间充电动力电池温升红线与强制断电规程（第4条）》，温升超阈值应立即断电。","citations":"D2"}
+                """);
+        var req=new WorkspaceDecisionService.Request("west","电池温升断电有什么规程？",null,false,List.of(),null,null,null);
+        var result=json.valueToTree(service.decide(req,user,s->{}));
+        assertThat(result.path("documents")).hasSize(1);
+        assertThat(result.at("/documents/0/title").asText()).isEqualTo("场站夜间充电动力电池温升红线与强制断电规程（第4条）");
+        assertThat(result.at("/documents/0").has("id")).isFalse();
+    }
+
     @Test void incidentComparisonDoesNotRequireAnAssetWithoutDispatch(){
         answers.add("""
                 {"tool":"QUERY","typeCode":"Incident","query":"I1"}

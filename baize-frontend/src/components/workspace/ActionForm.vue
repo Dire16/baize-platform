@@ -1,8 +1,9 @@
 <template>
   <article class="bz-card bg-white overflow-hidden">
     <div v-if="receipt" role="status" class="px-4 py-3 space-y-1 bg-emerald-50 text-emerald-900">
-      <p class="font-semibold">{{receipt.detail}}</p>
-      <p class="text-xs tabular break-all">{{receipt.receiptNo}} · {{receipt.traceId}}</p>
+      <p class="font-semibold"><BusinessText :text="receipt.detail" :names="directory"/></p>
+      <p class="text-xs tabular break-all"><BusinessLink :info="{title:form?.actionName||'办理回执',kind:'业务单据',code:receipt.receiptNo,description:entry?.graph.center.title||'本次业务提交后生成的回执。'}"/> ·
+        <BusinessLink :info="{title:'办理凭证',kind:'审计记录',code:receipt.traceId,description:'用于核对本次提交的办理过程和结果。'}"/></p>
     </div>
     <div v-else-if="form" class="flex items-center justify-between gap-3 px-4 py-3">
       <strong class="text-sm">{{form.actionName}}</strong>
@@ -31,7 +32,7 @@
                 :min="form.dateRange && field.name==='endDate'?values.startDate:undefined" step="any">
             </label>
           </fieldset>
-          <p v-if="error" class="mx-5 mb-4 text-red-700 text-sm" role="alert">{{error}}</p>
+          <p v-if="error" class="mx-5 mb-4 text-red-700 text-sm" role="alert"><BusinessText :text="error" :names="directory"/></p>
           <footer class="flex justify-end gap-2 border-t px-5 py-4">
             <button type="button" class="bz-btn-secondary h-9 px-4" :disabled="busy" @click="dialog?.close()">稍后填写</button>
             <button class="bz-btn-primary h-9 px-4" :disabled="disabled||busy">{{busy?'提交中…':'确认提交'}}</button>
@@ -47,7 +48,7 @@
           @click="data.planId=plan.planId; emit('resource',plan.planId==='PLAN_A'?data.resource:'')">
           <strong>{{plan.title}}</strong>
           <span v-if="plan.planId===draft?.planId" class="text-blue-700 text-xs ml-2">模型建议</span>
-          <span v-if="unavailable(plan.planId)" class="block text-xs mt-1 text-amber-800">暂无待命车辆，请选其他方案</span>
+          <span v-if="unavailable(plan.planId)" class="block text-xs mt-1 text-amber-800">{{ unavailableReason }}</span>
           <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
             <span v-for="metric in plan.metrics" :key="metric.label" class="text-xs text-slate-500">
               {{metric.label}} <b class="text-slate-800 tabular">{{metric.value}}{{metric.unit}}</b>
@@ -86,7 +87,7 @@
           <label>预计恢复时间 · 留空转交接待办<input type="datetime-local" v-model="data.estimatedRecoveryTime"></label>
           <label class="inline"><input type="checkbox" v-model="data.notifySafety"> 抄送安全科（仅记录）</label>
         </template>
-        <p v-if="error" class="text-red-700 text-xs" role="alert">{{error}}</p>
+        <p v-if="error" class="text-red-700 text-xs" role="alert"><BusinessText :text="error" :names="directory"/></p>
         <div class="flex justify-end">
           <button class="bz-btn-primary px-3 h-8" :disabled="disabled||busy">
             {{disabled?'仅供回顾':busy?'提交中':repair?'确认回填':'确认派单'}}
@@ -102,6 +103,10 @@ import type { BusinessForm, Draft } from '@/api/workspaceDecision'
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useWorkspace,type Entry} from '@/stores/workspace'
 import http,{extractErrorMessage} from '@/api/http'
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {entryNames,fragments} from '../business'
+const directory=computed(()=>entryNames(props.entry))
 export interface Receipt {instanceCode:string;detail:string;traceId:string;receiptNo:string}
 const props=defineProps<{entry?:Entry;scopeId?:string;form?:BusinessForm;requestId:string;decisionTrace?:string;action:string;disabled:boolean;receipt?:Receipt;draft?:Draft}>()
 const emit=defineEmits<{success:[Receipt];resource:[string];submitting:[boolean];dirty:[]}>()
@@ -111,7 +116,16 @@ const values=reactive<Record<string,string>>(Object.fromEntries((props.form?.fie
 onMounted(()=>{if(!props.disabled && !props.receipt)dialog.value?.showModal()})
 const repair=props.action==='ACTION_REPAIR_FEEDBACK'
 const ws=useWorkspace()
-const resources=computed(()=>props.entry?.graph.nodes.filter(n=>n.category==='asset'&&n.status==='STANDBY')||[])
+const assets=computed(()=>props.entry?.graph.nodes.filter(n=>n.category==='asset')||[])
+const resources=computed(()=>assets.value.filter(n=>n.status==='STANDBY'))
+const unavailableReason=computed(()=>{
+  const reasons=assets.value.map(n=>{
+    if(n.status==='RESERVED') return n.label+' 已被占用'
+    if(n.status==='INELIGIBLE') return fragments(n.subtitle,directory.value).map(part=>typeof part==='string'?part:part.title).join('')
+    return ''
+  }).filter(Boolean)
+  return reasons.length ? reasons.join('；') : '本站暂无待命车辆，请选其他方案'
+})
 const unavailable=(plan:string)=>plan==='PLAN_A'&&!resources.value.length
 const data=reactive({
   planId:props.draft?.planId||'',assigneeCode:props.draft?.assigneeCode||'',

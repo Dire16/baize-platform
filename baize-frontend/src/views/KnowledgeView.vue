@@ -367,7 +367,7 @@
                       <span v-if="chunk.docRefNo" class="bz-tag font-mono shrink-0">{{ chunk.docRefNo }}</span>
                     </div>
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[11px] text-slate-500">
-                      <span class="font-mono">{{ chunk.chunkCode }}</span>
+                      <BusinessLink label="资料详情" :info="{title:chunk.docTitle,kind:chunk.kbName,description:chunk.content,source:chunk.docRefNo,code:chunk.chunkCode}"/>
                       <span v-if="chunk.effectiveDate">生效：{{ chunk.effectiveDate }}</span>
                       <span v-if="chunk.sourceFileName" class="truncate max-w-[260px]" :title="chunk.sourceFileName">
                         来源：{{ chunk.sourceFileName }}
@@ -424,7 +424,7 @@
               >
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
-                    <span class="rule-inline-tag font-mono shrink-0">{{ r.ruleCode }}</span>
+                    <BusinessLink label="规章说明" :info="ruleInfo(r)"/>
                     <span class="text-[13.5px] font-semibold text-slate-900 truncate">{{ r.ruleName }}</span>
                   </div>
                   <span
@@ -516,7 +516,7 @@
               >
                 <td class="py-3 px-4 min-w-0">
                   <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="font-mono text-[11.5px] font-semibold text-slate-700 shrink-0">{{ r.ruleCode }}</span>
+                    <BusinessLink label="规章说明" :info="ruleInfo(r)"/>
                     <span class="text-[11px] text-slate-400 tabular shrink-0">v{{ r.ruleVersion || 1 }}</span>
                   </div>
                   <div class="text-[13px] font-medium text-slate-900 truncate mt-0.5" :title="r.ruleName">
@@ -530,10 +530,10 @@
                 </td>
 
                 <td v-if="!ruleInspectorOpen" class="py-3 px-3 min-w-0">
-                  <div class="font-mono text-[11.5px] text-slate-600 truncate" :title="r.boundActionCode || '通用'">
-                    {{ r.boundActionCode || '—' }}
+                  <div class="text-[11.5px] text-slate-600 truncate">
+                    <BusinessLink v-if="r.boundActionCode" :info="actionInfo(r)"/><span v-else>通用</span>
                   </div>
-                  <div class="text-[11px] text-slate-400 truncate mt-0.5">{{ r.targetObjectType || 'Incident' }}</div>
+                  <div class="text-[11px] text-slate-400 truncate mt-0.5">{{ r.targetObjectType==='Incident'?'异常事件':r.targetObjectType||'通用' }}</div>
                 </td>
 
                 <td class="py-3 px-3 whitespace-nowrap">
@@ -587,7 +587,7 @@
           <div class="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-2 shrink-0">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
-                <span class="rule-inline-tag font-mono">{{ selectedRule.ruleCode }}</span>
+                <BusinessLink label="规章说明" :info="ruleInfo(selectedRule)"/>
                 <span class="bz-tag tabular">v{{ selectedRule.ruleVersion || 1 }}</span>
                 <span :class="selectedRule.status === 'ACTIVE' ? 'bz-tag bz-tag-status-ok' : 'bz-tag'">
                   {{ selectedRule.status === 'ACTIVE' ? '生效' : '停用' }}
@@ -620,7 +620,7 @@
             <div class="space-y-1">
               <div class="flex items-center justify-between text-[11.5px] font-semibold text-slate-700">
                 <span>SpEL 沙箱表达式</span>
-                <span class="font-mono text-[11px] font-normal text-slate-500">{{ selectedRule.boundActionCode || '通用' }}</span>
+                <BusinessLink v-if="selectedRule.boundActionCode" :info="actionInfo(selectedRule)"/><span v-else>通用</span>
               </div>
               <pre class="rounded-lg bg-slate-900 text-amber-200 p-3 font-mono text-[11.5px] whitespace-pre-wrap break-all">{{ selectedRule.spelExpression }}</pre>
             </div>
@@ -628,7 +628,7 @@
             <!-- Violation Message -->
             <div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[12px] text-slate-700">
               <span class="text-[11px] font-semibold text-slate-500 block mb-0.5">拦回提示</span>
-              {{ selectedRule.violationMessage }}
+              <BusinessText :text="selectedRule.violationMessage" :names="{[selectedRule.ruleCode]:ruleInfo(selectedRule)}"/>
             </div>
 
             <!-- Interactive Sandbox Tester (Single-column) -->
@@ -696,7 +696,7 @@
                     class="rounded-md bg-white border border-slate-200 px-2.5 py-1.5 text-[11.5px]"
                   >
                     <div class="flex items-center justify-between gap-2">
-                      <span class="font-mono font-semibold text-slate-800">{{ item.instanceCode }}</span>
+                      <BusinessLink label="关联事件" :info="{title:item.title,kind:'影响范围',code:item.instanceCode,description:item.depotName}"/>
                       <span class="text-slate-500">{{ item.depotName }}</span>
                     </div>
                     <div class="text-slate-600 truncate">{{ item.title }}</div>
@@ -877,7 +877,7 @@
                 >
                   <div class="min-w-0 space-y-1">
                     <div class="flex items-center gap-2">
-                      <span class="rule-inline-tag font-mono">{{ r.ruleCode }}</span>
+                      <BusinessLink label="规章说明" :info="ruleInfo(r)"/>
                       <span class="text-[13px] font-semibold text-slate-900">{{ r.ruleName }}</span>
                     </div>
                     <div class="text-[12px] text-slate-700">{{ r.originalText }}</div>
@@ -1563,6 +1563,17 @@
 </template>
 
 <script setup lang="ts">
+import BusinessLink from '@/components/BusinessLink.vue'
+import BusinessText from '@/components/BusinessText.vue'
+import {lookup,type Info} from '@/components/business'
+function ruleInfo(r:Pick<RuleItem,'ruleName'|'ruleCode'|'originalText'> & Partial<RuleItem>):Info{
+  return {title:r.ruleName,code:r.ruleCode,kind:'业务规章',description:r.originalText,version:r.ruleVersion,source:r.docRefNo}
+}
+function actionInfo(r:RuleItem):Info{
+  const code=r.boundActionCode!
+  const title=r.boundActionName || actionOptions.value.find(a=>a.actionCode===code)?.actionName || lookup(code).title
+  return {title,kind:'绑定动作',description:'办理此业务时会核验「'+r.ruleName+'」。',code}
+}
 import ModelPicker from '@/components/ModelPicker.vue'
 import {useModels} from '@/stores/models'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
