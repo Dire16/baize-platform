@@ -1,4 +1,5 @@
 import http, { type ApiResponse } from './http'
+import type {InboxItem} from '@/stores/inbox'
 import type { Entry, Incident } from '@/stores/workspace'
 
 export interface Draft {
@@ -21,6 +22,8 @@ export interface BusinessForm {
 }
 export interface RecordName {code:string;title:string;reference?:string}
 interface Decision {
+  inbox?:InboxItem[]
+  relatedRepairs?:InboxItem[]
   recordNames?:RecordName[]
   recipient?:string
   content?:string

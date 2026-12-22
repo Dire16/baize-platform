@@ -84,7 +84,8 @@
             <option v-for="u in entry?.assignees" :key="u.userCode" :value="u.userCode">{{u.displayName}}</option>
           </select></label>
           <label>优先级<select v-model="data.priority" required><option value="">选择优先级</option><option value="HIGH">高优</option><option value="URGENT">特急</option></select></label>
-          <label>预计恢复时间 · 留空转交接待办<input type="datetime-local" v-model="data.estimatedRecoveryTime"></label>
+          <label>预计恢复时间（选填）<input type="datetime-local" v-model="data.estimatedRecoveryTime"></label>
+          <p class="text-xs text-slate-500">{{data.estimatedRecoveryTime?'已填写，派单后无需交接补录。':'留空会提醒维修员补录恢复时间，与维修工单合并为一件待办。'}}</p>
           <label class="inline"><input type="checkbox" v-model="data.notifySafety"> 抄送安全科（仅记录）</label>
         </template>
         <p v-if="error" class="text-red-700 text-xs" role="alert"><BusinessText :text="error" :names="directory"/></p>

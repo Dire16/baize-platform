@@ -31,11 +31,25 @@
             {{t}}<span v-if="t==='我的待办' && ready" class="ml-1 tabular">{{inbox.filter(isMine).length}}</span>
           </button>
         </nav>
+        <div class="flex flex-wrap items-center gap-2">
+          <select v-model="kindFilter" class="search" aria-label="业务类型">
+            <option value="">全部类型</option><option value="event">事件工单</option>
+            <option value="message">协同消息</option><option value="form">表单填报</option>
+          </select>
+          <select v-model="phaseFilter" class="search" aria-label="办理状态">
+            <option value="">全部状态</option><option value="pending">待处理</option>
+            <option value="processing">办理中</option><option value="done">已完成</option>
+          </select>
+          <select v-model="priorityFilter" class="search" aria-label="工单优先级">
+            <option value="">全部优先级</option><option value="URGENT">特急</option><option value="HIGH">高优</option>
+          </select>
+        </div>
         <input v-model.trim="query" type="search" class="search" placeholder="搜索单号、人员、资产或内容" aria-label="搜索清单">
       </div>
+      <p v-if="tab==='监管关注'" class="px-4 pt-3 text-xs text-slate-500">授权范围内尚未结束的事件，可查看进度或按权限督办，不计入个人待办。</p>
       <p v-if="error" class="p-4 text-red-700" role="alert">{{error}} <button class="underline" @click="load()">重新加载</button></p>
       <div v-if="filter" class="px-4 py-2 text-blue-700"><button @click="filter=''">{{filter}} ×</button></div>
-      <div v-if="filtered.length" class="overflow-x-auto">
+      <div v-if="!error && filtered.length" class="overflow-x-auto">
         <table class="w-full text-left">
           <thead><tr>
             <th>事项 / 登记时间</th><th>资产 / 联系人</th><th>事项内容与规章</th>
@@ -70,6 +84,8 @@
               <td>
                 <div class="flex flex-wrap gap-1">
                   <span class="status" :class="row.phase">{{row.label}}</span>
+                  <span v-if="row.priority==='URGENT'" class="status bg-rose-50 text-rose-700">特急</span>
+                  <span v-else-if="row.priority==='HIGH'" class="status bg-blue-50 text-blue-700">高优</span>
                   <span v-if="row.handover" class="rule">交接待办</span>
                   <span v-if="row.supervision" class="status bg-rose-50 text-rose-700">集团已督办</span>
                 </div>
@@ -95,7 +111,7 @@
           </tbody>
         </table>
       </div>
-      <p v-else-if="!error" class="text-center p-12 text-slate-500">{{!ready?'正在加载清单…':query||filter?'暂无匹配事项':tab==='我的待办'?'当前没有待办，可以查看全部事项或历史回执。':'暂无记录'}}</p>
+      <p v-else-if="!error" class="text-center p-12 text-slate-500">{{!ready?'正在加载清单…':query||filter||kindFilter||phaseFilter||priorityFilter?'暂无匹配事项':tab==='我的待办'?'当前没有待办，可以查看全部事项或历史回执。':'暂无记录'}}</p>
       <footer class="border-t p-3 flex items-center justify-end gap-3 text-xs text-slate-500">
         <span class="mr-auto">共 {{filtered.length}} 条</span>
         <template v-if="pages>1">
@@ -173,7 +189,8 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import TaskForm from '@/components/TaskForm.vue'
-import {useRouter} from 'vue-router'
+import {useRouter,useRoute} from 'vue-router'
+import {useInbox,type TaskKind} from '@/stores/inbox'
 import http,{extractErrorMessage,type ApiResponse} from '@/api/http'
 import {useAuthStore} from '@/stores/auth'
 import type {Entry,Incident} from '@/stores/workspace'
@@ -194,12 +211,12 @@ function ticketNames(t:Row){
   return names
 }
 interface Ticket {
-  backupName?:string
+  priority?:string; backupName?:string; myHandover?:boolean; pendingKind:TaskKind|''
   event:Order; createdAt:string; updatedAt:string; owner?:string; handover:boolean; supervision?:string
   rules:Rule[]
 }
 interface Message {
-  formTask?:boolean
+  formTask?:boolean; pendingKind:TaskKind|''
   code:string; senderCode:string; sender:string; recipient:string; content:string; createdAt:string
   startedAt?:string; completedAt?:string; result?:string
 }
@@ -212,7 +229,7 @@ const labels:Record<string,string>={
   lineOrZone:'线路或片区',backupAsset:'备用资源',estimatedCost:'预计费用',dispatchNote:'调度核实',
   repairProgress:'维修进度',estimatedRecoveryTime:'恢复时间',historyRepair:'历史维保',priority:'优先级'
 }
-const auth=useAuthStore(),router=useRouter()
+const auth=useAuthStore(),router=useRouter(),route=useRoute(),personal=useInbox()
 const incidents=ref<Ticket[]>([]),messages=ref<Message[]>([])
 const loading=ref(false),ready=ref(false),error=ref('')
 const mechanic=computed(()=>auth.currentUser?.rowScopeMode==='OWNER_ONLY')
@@ -224,43 +241,52 @@ const permissions=computed(()=>[
 const names:Record<string,string>={OPEN:'待派单',DISPATCHING:'已派单',IN_PROGRESS:'办理中',CLOSED:'已闭环'}
 const orders=computed<Row[]>(()=>incidents.value.map(t=>{
   const e=t.event,active=['DISPATCHING','IN_PROGRESS'].includes(e.status)
-  const canEdit=auth.hasMenu('workspace')&&!auth.currentUser?.sodReadonly
   const replay=auth.hasMenu('audit')&&e.authorizedActions.includes('ACTION_AUDIT_REPLAY')
   return {...t,id:e.instanceCode,label:names[e.status]||e.status,
     phase:e.status==='OPEN'?'pending':active?'processing':e.status==='CLOSED'?'done':'other',
-    dispatch:canEdit&&e.status==='OPEN'&&e.industryDomain==='TRANSIT'&&e.authorizedActions.includes('ACTION_DISPATCH_WORKORDER'),
-    repair:canEdit&&active&&e.ownerId===auth.currentUser?.userCode&&e.authorizedActions.includes('ACTION_REPAIR_FEEDBACK'),
+    dispatch:t.pendingKind==='dispatch',repair:t.pendingKind==='repair',
     replay,supervise:replay&&(active||e.status==='OPEN')&&e.authorizedActions.includes('ACTION_GROUP_SUPERVISE')}
 }))
 const letters=computed<Row[]>(()=>messages.value.map(m=>({...m,id:m.code,sent:m.senderCode===auth.currentUser?.userCode,
   phase:m.completedAt?'done':m.startedAt?'processing':'pending',label:m.formTask?(m.completedAt?'已填报':'待填报'):m.completedAt?'已办结':m.startedAt?'办理中':'待接手'})))
 const inbox=computed(()=>[...orders.value,...letters.value.filter(m=>!m.sent)])
-function isMine(r:Row){return r.event?!!(r.dispatch||r.repair):!r.sent&&!r.completedAt}
+function isMine(r:Row){return !!r.pendingKind}
 const categories=[
   {name:'待接手 / 待派单',tone:'pending',match:(r:Row)=>r.phase==='pending'},
-  {name:'协同办理中',tone:'processing',match:(r:Row)=>r.phase==='processing'},
+  {name:'办理中',tone:'processing',match:(r:Row)=>r.phase==='processing'},
   {name:'交接班挂起待办',tone:'handover',match:(r:Row)=>r.handover},
   {name:'已闭环完成',tone:'done',match:(r:Row)=>r.phase==='done'}
 ]
 const stats=computed(()=>categories.map(c=>({...c,count:inbox.value.filter(c.match).length})))
-const tabs=['我的待办','全部事项','事件工单','收到的消息','我发出的']
+const tabs=computed(()=>['我的待办',...(auth.currentUser?.sodReadonly?['监管关注']:[]),'全部事项','事件工单','收到的消息','我发出的'])
+const kindFilter=ref(''),phaseFilter=ref(''),priorityFilter=ref('')
+function resetFilters(){filter.value=kindFilter.value=phaseFilter.value=priorityFilter.value='';page.value=1}
 const tab=ref('我的待办'),filter=ref(''),query=ref(''),page=ref(1)
-function selectTab(value:string){tab.value=value;filter.value='';page.value=1}
-function setFilter(value:string){tab.value='全部事项';filter.value=filter.value===value?'':value}
+function selectTab(value:string){tab.value=value;resetFilters()}
+function setFilter(value:string){
+  const same=filter.value===value
+  selectTab('全部事项')
+  filter.value=same?'':value
+}
 const filtered=computed(()=>{
   const match=categories.find(c=>c.name===filter.value)?.match
   const source=tab.value==='我发出的'?letters.value.filter(m=>m.sent):inbox.value
   const q=query.value.toLowerCase()
   return source.filter(r=>{
     if(tab.value==='我的待办'&&!isMine(r)||tab.value==='事件工单'&&!r.event||tab.value==='收到的消息'&&r.event)return false
+    if(tab.value==='监管关注' && (!r.event || !['OPEN','DISPATCHING','IN_PROGRESS'].includes(r.event.status)))return false
+    if(kindFilter.value && kindFilter.value!==(r.event?'event':r.formTask?'form':'message'))return false
+    if(phaseFilter.value && r.phase!==phaseFilter.value)return false
+    if(priorityFilter.value && r.priority!==priorityFilter.value)return false
     if(match&&!match(r))return false
     return !q||[r.id,r.sender,r.recipient,r.content,r.result,r.owner,r.label,r.supervision,r.event?.title,r.event?.depotName,
       r.event?.externalRefNo,...Object.values(r.event?.properties||{})].join(' ').toLowerCase().includes(q)
-  }).sort((a,b)=>Number(a.phase==='done')-Number(b.phase==='done')||Date.parse(b.completedAt||b.updatedAt||b.createdAt)-Date.parse(a.completedAt||a.updatedAt||a.createdAt))
+  }).sort((a,b)=>Number(a.phase==='done')-Number(b.phase==='done')||
+    (tab.value==='我的待办'?Number(b.priority==='URGENT')-Number(a.priority==='URGENT'):0)||Date.parse(b.completedAt||b.updatedAt||b.createdAt)-Date.parse(a.completedAt||a.updatedAt||a.createdAt))
 })
 const pages=computed(()=>Math.max(1,Math.ceil(filtered.value.length/15)))
 const pageRows=computed(()=>filtered.value.slice((page.value-1)*15,page.value*15))
-watch([query,filter],()=>page.value=1)
+watch([query,filter,kindFilter,phaseFilter,priorityFilter],()=>page.value=1)
 watch(pages,n=>page.value=Math.min(n,page.value))
 function time(value?:string){return value?new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):''}
 const scopeId=(e:Incident)=>e.depotId+'/'+e.industryDomain
@@ -280,10 +306,20 @@ async function load(){
     if(ticket!==version)return
     incidents.value=a.data.data
     messages.value=b.data.data
-    auth.messageCount=letters.value.filter(isMine).length
-    if(!ready.value&&!inbox.value.some(isMine))selectTab('全部事项')
+    personal.centerCount=inbox.value.filter(isMine).length
+    if(!ready.value && route.query.view==='attention' && auth.currentUser?.sodReadonly)
+      selectTab('监管关注')
+    else if(!ready.value && route.query.view!=='mine' && !personal.centerCount)
+      selectTab(auth.currentUser?.sodReadonly?'监管关注':'全部事项')
     ready.value=true;error.value=''
-  }catch(e){if(ticket===version)error.value=extractErrorMessage(e,'清单刷新失败')}
+    if(typeof route.query.task==='string'){
+      const row=inbox.value.find(r=>r.id===route.query.task && isMine(r))
+      const repair=route.query.mode==='repair'
+      void router.replace({path:'/events',query:{view:'mine'}})
+      if(row)void open(row,repair&&row.repair?'repair':'')
+      else auth.showToast('该待办已完成、已转派或不在当前范围内','amber')
+    }
+  }catch(e){if(ticket===version){personal.centerCount=undefined;error.value=extractErrorMessage(e,'清单刷新失败')}}
   finally{if(ticket===version)loading.value=false}
 }
 const selected=ref<Row>(),dialog=ref<HTMLDialogElement>(),entry=ref<Entry>()
@@ -322,6 +358,7 @@ async function handle(action:'SUPERVISE'|'START'|'COMPLETE'){
 }
 watch(()=>auth.currentUser,(user,_,onCleanup)=>{
   dialog.value?.close();selected.value=undefined;entry.value=undefined;requestId.value=''
+  personal.centerCount=undefined
   incidents.value=[];messages.value=[];ready.value=false;query.value=error.value=''
   selectTab('我的待办')
   if(!user || !auth.hasMenu('events'))return
@@ -362,6 +399,7 @@ function exportLedger(){
 .done{color:#047857}
 .tab{color:#475569;height:32px;font-weight:500;border-bottom:2px solid transparent}
 .tab[aria-pressed=true]{color:var(--bz-accent);border-color:currentColor;font-weight:600}
+.center select.search{width:auto;max-width:100%;padding:7px 8px}
 .search,textarea{border-radius:8px;border:1px solid var(--bz-border-strong);padding:7px 10px;background:white;font-size:12px}
 .search{width:min(240px,100%)}
 td,th{padding:14px 12px;border-bottom:1px solid #eef0f4;overflow-wrap:anywhere}

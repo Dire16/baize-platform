@@ -57,6 +57,11 @@ public class HostedLedgerAdapter implements DataSourceAdapter {
             args.add(String.valueOf(filters.get("industryDomain")));
         }
 
+        // The inbox refresh must not load or project the entire closed-event archive.
+        if ("Incident".equals(objectType) && filters!=null && Boolean.TRUE.equals(filters.get("openIncidentsOnly"))) {
+            sql.append(" AND status IN ('OPEN','DISPATCHING','IN_PROGRESS')");
+        }
+
         if (filters != null && filters.get("status") != null && !String.valueOf(filters.get("status")).isBlank()) {
             sql.append(" AND status = ?");
             args.add(String.valueOf(filters.get("status")));

@@ -9,10 +9,10 @@
     <div v-if="drawer" class="shade" @click="drawer=''"></div>
     <aside class="inbox bz-surface" :class="{opened:drawer==='inbox'}">
       <div class="flex items-center gap-3 px-3 shrink-0 border-b">
-        <button v-for="t in tabs" :key="t" class="h-12 text-[12.5px] text-slate-500" :class="{active:t===tab}" @click="tab=t">
-          {{t}}<span v-if="t==='待办' && (todos.length || auth.messageCount)" class="text-blue-700 tabular ml-1">{{todos.length+auth.messageCount}}</span>
+        <button v-for="t in tabs" :key="t" class="h-12 text-[12.5px] text-slate-500" :class="{active:t===tab}" @click="selectTab(t)">
+          {{t}}<span v-if="t==='待办' && taskCount" class="text-blue-700 tabular ml-1">{{taskCount}}</span>
         </button>
-        <button @click="tab==='会话'?loadHistory():reload()" class="bz-btn-ghost ml-auto w-6 h-7" aria-label="刷新列表" title="刷新列表">
+        <button @click="tab==='会话'?loadHistory():tab==='待办'?refreshTasks():reload()" class="bz-btn-ghost ml-auto w-6 h-7" aria-label="刷新列表" title="刷新列表">
           <svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M17 4v5h-5M17 9a7 7 0 1 0-1 5"/></svg>
         </button>
       </div>
@@ -24,28 +24,36 @@
             @start="change(undefined,$event)" @select="openChat" @created="projects.unshift($event)"
             @removed="removeProject" @renamed="renameProject" @edited="updateChat"/>
         </template>
+        <template v-else-if="tab==='待办'">
+          <div class="px-2 py-2 text-xs text-slate-500 flex justify-between">
+            <span>{{auth.hasMenu('events')?'全部授权范围':'当前工作范围'}}</span>
+            <span v-if="taskCount!=null">共 {{taskCount}} 件</span>
+          </div>
+          <p v-if="tasksError" class="notice" role="alert">{{tasksError}} <button class="text-blue-700" @click="refreshTasks">重试</button></p>
+          <p v-else-if="!taskRows" class="notice">正在核对待办…</p>
+          <template v-else>
+            <p v-if="!taskRows.length" class="notice">当前没有待办事项</p>
+            <InboxList :items="taskRows" compact :scope-id="ws.selected" :disabled="submitting||running" @inspect="inspectTask"/>
+          </template>
+        </template>
         <div v-else-if="error" class="notice"><BusinessText :text="error"/><button @click="reload()" class="ml-2 text-blue-700">重试</button></div>
         <template v-else>
-          <RouterLink v-if="tab==='待办' && auth.hasMenu('events')" to="/events" class="block px-2 py-2 text-xs text-blue-700">
-            协同消息和工单 · {{auth.messageCount}} 条消息待办
-          </RouterLink>
-          <button v-for="row in rows" :key="row.instanceCode" class="event" :class="{current:entry?.graph.center.instanceCode===row.instanceCode}"
+          <button v-for="row in events" :key="row.instanceCode" class="event" :class="{current:entry?.graph.center.instanceCode===row.instanceCode}"
             :disabled="submitting" @click="inspect(row)">
             <span class="flex items-center gap-2">
               <b class="truncate" :title="row.title">{{row.properties.assetCode||row.title}}</b>
               <i class="ml-auto shrink-0" :class="{urgent:row.status==='OPEN'}">{{status(row.status)}}</i>
             </span>
             <span class="line-clamp-2 text-xs text-slate-500 leading-5 mt-1">{{row.title}}</span>
-            <small v-if="tab==='待办'">待补恢复时间</small>
           </button>
-          <p v-if="!rows.length" class="notice">{{loading?'正在加载…':tab==='待办'?'当前范围暂无交接待办':'当前范围暂无事件'}}</p>
+          <p v-if="!events.length" class="notice">{{loading?'正在加载…':'当前范围暂无事件'}}</p>
         </template>
       </div>
       <button class="bz-btn-secondary m-3 h-8 shrink-0" @click="change(undefined,session.projectId)">＋ 新建会话</button>
     </aside>
     <section class="dialog bz-surface" :class="{empty:!session.messages.length}" :aria-busy="reading">
       <header class="px-3 sm:px-4 flex h-12 items-center gap-2 border-b shrink-0">
-        <button class="bz-btn-secondary open-inbox px-2 h-7 text-xs shrink-0" @click="drawer='inbox'">会话与事件</button>
+        <button class="bz-btn-secondary open-inbox px-2 h-7 text-xs shrink-0" @click="drawer='inbox'">会话与待办</button>
         <h2 class="font-semibold text-sm truncate">
           <span v-if="projectName" class="text-slate-500 font-normal">{{projectName}} / </span>
           {{entry?.graph.center.properties.assetCode || (session.messages.length || projectName ? session.name : '智能协同工作台')}}
@@ -99,6 +107,8 @@
             </div>
             <p v-if="m.recording" class="text-xs text-slate-500" role="status">正在保存处理结果…</p>
             <p v-else-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap"><BusinessText :text="m.text" :names="directories[m.id]"/></p>
+            <InboxList v-if="m.inbox" :items="m.inbox" :scope-id="ws.selected" :disabled="submitting||running" @inspect="inspectTask"/>
+            <button v-else-if="m.model==='我的待办'" class="text-xs text-blue-700" @click="send(m.question)">重新查询最新待办 →</button>
             <p v-if="m.saveError && !m.busy" role="alert" class="text-xs text-red-700">保存失败 · <BusinessText :text="m.saveError" :names="directories[m.id]"/>
               <button class="ml-2 underline" @click="persist(session,m)">重新保存</button>
             </p>
@@ -162,6 +172,7 @@
         <ChatComposer ref="composer" :key="session.id" :scope-id="ws.selected" :running="running" :locked="submitting||reading"
           :placeholder="entry?'继续询问当前事件，或聊点别的…':auth.hasMenu('events')?'输入问题，或说「通知李师傅，明早九点开会」':'直接描述你的问题或想办的事…'" @dirty="typing=$event" @send="(q,files,excerpt)=>send(q,files,undefined,undefined,excerpt)" @stop="stop"/>
         <div v-if="!session.messages.length" class="flex items-center justify-center flex-wrap mt-4 gap-2">
+          <button class="bz-btn-ghost h-8 px-3" @click="send('我现在有哪些待办？')">我的待办</button>
           <button v-if="events.length" class="bz-btn-ghost h-8 px-3" @click="send('查看当前事件')">查看事件</button>
           <button v-if="canLeave" class="bz-btn-ghost h-8 px-3" @click="send('我要请假')">我要请假</button>
           <button v-if="auth.hasMenu('events') && !auth.currentUser?.sodReadonly" class="bz-btn-ghost h-8 px-3" @click="send('下发表单')">下发表单</button>
@@ -197,7 +208,10 @@ import BusinessLink from '@/components/BusinessLink.vue'
 import BusinessText from '@/components/BusinessText.vue'
 import {eventInfo,orderInfo,nodeInfo,entryNames,type Names} from '@/components/business'
 import type {RecordName} from '@/api/workspaceDecision'
+import {useInbox,type InboxItem} from '@/stores/inbox'
+import InboxList from '@/components/workspace/InboxList.vue'
 interface Message {
+  inbox?:InboxItem[]
   recordNames?:RecordName[]
   task?:TaskDraft; attached?:boolean; saveError?:string; recording?:boolean
   batchId?:string
@@ -211,7 +225,21 @@ interface Message {
 interface Session extends Chat {messages:Message[];entry?:Entry;resource?:string;active?:string;loaded:boolean}
 const models=useModels()
 const auth=useAuthStore(), ws=useWorkspace(), route=useRoute()
-const events=ref<Incident[]>([]),todos=ref<{instanceCode:string;title:string}[]>([])
+const events=ref<Incident[]>([])
+const inbox=useInbox(), scopedTasks=ref<InboxItem[]>()
+const taskRows=computed(()=>auth.hasMenu('events')?inbox.items:scopedTasks.value)
+const taskCount=computed(()=>taskRows.value?.length)
+const tasksError=computed(()=>auth.hasMenu('events')?inbox.error:error.value)
+function selectTab(t:string){
+  tab.value=t
+  if(t==='待办')void refreshTasks()
+}
+function refreshTasks(){return auth.hasMenu('events')?inbox.refresh():reload()}
+function inspectTask(task:InboxItem){
+  const row=events.value.find(e=>e.instanceCode===task.id)
+  if(!row){auth.showToast('该事件已变更，请刷新清单','amber');void reload();return}
+  inspect(row)
+}
 const businessRecords=computed(()=>{
   const names:Names=Object.create(null)
   for(const e of events.value)addEvent(names,e)
@@ -233,11 +261,11 @@ function directory(m:Message){
     names[r.code]={kind:m.objectType||'台账记录',title:r.title,description:'本次查询返回的台账记录。',code:r.code}
     if(r.reference)names[r.reference]=orderInfo(r.reference,r.title)
   }
-  if(m.traceId)names[m.traceId]={kind:'白泽建议',title:'本次分析',description:[m.model,m.question].filter(Boolean).join(' · '),code:m.traceId}
+  const isInbox=m.model==='我的待办'
+  if(m.traceId)names[m.traceId]={kind:isInbox?'待办查询':'白泽建议',title:isInbox?'查询记录':'本次分析',description:[m.model,m.question].filter(Boolean).join(' · '),code:m.traceId}
   return names
 }
 const tabs=['会话','待办','事件'],tab=ref('会话'),drawer=ref('')
-const rows=computed(()=>tab.value==='待办'?events.value.filter(r=>todos.value.some(t=>t.instanceCode===r.instanceCode)):events.value)
 const canLeave=computed(()=>auth.currentUser?.allowedActions.some(a=>['ALL','ACTION_OA_LEAVE'].includes(a)))
 const loading=ref(false),error=ref(''),running=ref(false),typing=ref(false),edited=ref(false),submitting=ref(false)
 const composer=ref<InstanceType<typeof ChatComposer>>(),scroll=ref<HTMLElement>()
@@ -365,7 +393,7 @@ function clear(){
   sessions.value.forEach(s=>s.messages.forEach(m=>m.files?.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url)})))
   sessions.value=[blank()];session.value=sessions.value[0]
   projects.value=[];historyError.value='';historyLoading.value=false
-  drawer.value='';events.value=[];todos.value=[];tab.value='会话';error.value=''
+  drawer.value='';events.value=[];scopedTasks.value=undefined;tab.value='会话';error.value=''
   typing.value=edited.value=submitting.value=false
 }
 function change(target?:Session,projectId?:string|null){
@@ -412,8 +440,8 @@ async function reload(initial=false){
     const res=await http.get('/workspace/bootstrap',{params:{scopeId:ws.selected},signal})
     if(signal.aborted)return
     events.value=res.data.data.events
-    todos.value=res.data.data.todos
-    auth.handoverCount=todos.value.length
+    scopedTasks.value=res.data.data.inbox
+    if((!initial||ws.command) && auth.hasMenu('events'))void inbox.refresh()
     if(!initial)return
     const command=ws.command
     ws.command=''
@@ -553,6 +581,14 @@ async function send(question:string,files:Attachment[]=[],target?:Incident,demo?
     if(meta.tool==='DISTRIBUTE'){
       m.distribute=true
       m.traceId=answer.traceId
+      return
+    }
+    if(meta.tool==='TODOS'){
+      m.text=answer.reply
+      m.inbox=answer.inbox?.length?answer.inbox:answer.relatedRepairs||[]
+      m.traceId=answer.traceId
+      m.model='我的待办'
+      void refreshTasks()
       return
     }
     m.choices=answer.choices

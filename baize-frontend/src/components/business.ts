@@ -12,7 +12,7 @@ export interface Info {
 }
 export type Names = Record<string, Info>
 const labels:Record<string,string>={
- EVENTS:'事件台账',TODOS:'交接待办',QUERY:'台账查询',INCIDENT:'事件分析',KNOWLEDGE:'知识查询',FORM:'业务表单',
+ EVENTS:'事件台账',TODOS:'我的待办',QUERY:'台账查询',INCIDENT:'事件分析',KNOWLEDGE:'知识查询',FORM:'业务表单',
  ACTION_GROUP_SUPERVISE:'集团督办',ACTION_OA_LEAVE:'请假申请',CANCELLED:'已撤销',NORMAL:'普通',MEDIUM:'中',LOW:'低',
  TRANSIT:'公交运营',WATER:'水务运营',GENERAL:'通用业务',RESERVED:'已占用',AVAILABLE:'可用',STANDBY:'待命',IN_USE:'使用中',INELIGIBLE:'不符合条件',
  DEMO_RESET:'演示已重置',OPEN:'待处置',DISPATCHING:'已派单',IN_PROGRESS:'处理中',CLOSED:'已关单',CREATED:'已创建',PENDING:'待处理',
@@ -88,7 +88,7 @@ export function lookup(code:string,names:Names={}):Info {
 }
 const tools:Record<string,string>={
   EVENTS:'在当前账号可查看的事件台账中查询事件和工单。',
-  TODOS:'查询需要本人补充信息或继续处理的交接事项。',
+  TODOS:'查询本人需要办理的工单、交接提醒、协同任务和表单。',
   INCIDENT:'查看本次事件的处置进度、资源和可办理事项。',
   QUERY:'在当前授权范围内查询业务台账。', KNOWLEDGE:'在当前可查阅的制度和手册中检索依据。'
 }

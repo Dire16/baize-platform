@@ -16,6 +16,7 @@ import java.util.*;
 public class CollaborationController {
     private final FourDimPermissionGuard guard;
     private final UserOrgRepository users;
+    private final InboxService inbox;
     private final JdbcTemplate db;
     private final AuditLogService audit;
 
@@ -53,18 +54,7 @@ public class CollaborationController {
 
     @GetMapping
     public ApiResponse<?> messages() {
-        String me = viewer().getUserCode();
-        return ApiResponse.ok(db.queryForList("""
-                SELECT t.task_code AS code, t.sender_code AS "senderCode", s.display_name AS sender,
-                       r.display_name AS recipient, t.content, t.result, t.created_at AS "createdAt",
-                       t.form_batch IS NOT NULL AS "formTask",
-                       t.started_at AS "startedAt", t.completed_at AS "completedAt"
-                FROM collaboration_task t
-                JOIN sys_user_org s ON s.user_code=t.sender_code
-                JOIN sys_user_org r ON r.user_code=t.recipient_code
-                WHERE t.recipient_code=? OR t.sender_code=?
-                ORDER BY t.created_at DESC
-                """,me,me));
+        return ApiResponse.ok(inbox.messages(viewer(),false));
     }
 
     public record Send(String recipientCode, String content, String requestId) {}

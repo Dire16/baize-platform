@@ -120,7 +120,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" :d="item.iconPath" />
                   </svg>
                   <span class="truncate">{{ item.label }}</span>
-                  <span v-if="item.code==='events' && auth.messageCount" class="ml-auto rounded-full px-1.5 text-[11px] text-white bg-blue-700" title="待办协同消息">{{auth.messageCount}}</span>
+                  <span v-if="item.code==='events' && inbox.count" class="ml-auto rounded-full px-1.5 text-[11px] text-white bg-blue-700" title="我的待办">{{inbox.count}}</span>
                 </button>
               </nav>
             </div>
@@ -138,7 +138,7 @@
               @click="router.push(item.path)"
             >
               {{ item.shortLabel }}
-              <b v-if="item.code==='events' && auth.messageCount">{{auth.messageCount}}</b>
+              <b v-if="item.code==='events' && inbox.count">{{inbox.count}}</b>
             </button>
           </div>
 
@@ -214,7 +214,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import http, { extractErrorMessage } from '@/api/http'
+import { extractErrorMessage } from '@/api/http'
+import {useInbox} from '@/stores/inbox'
 import WorkspaceBar from '@/components/workspace/WorkspaceBar.vue'
 import baizeLogo from '@/assets/baize-logo.png'
 
@@ -222,26 +223,21 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-watch([()=>auth.currentUser,()=>route.path],([user,path],previous,onCleanup)=>{
-  if(user!==previous?.[0])auth.messageCount=0
+const inbox=useInbox()
+watch([()=>auth.currentUser,()=>route.path],([user,path],_,onCleanup)=>{
+  inbox.reset()
+  // The center updates the badge from its full list after each mutation.
   if(!user || !auth.hasMenu('events') || path==='/events')return
-  const controller=new AbortController()
-  async function refresh(){
-    if(document.hidden)return
-    try{
-      const {data}=await http.get('/events/messages/count',{signal:controller.signal})
-      if(!controller.signal.aborted)auth.messageCount=data.data
-    }catch{ /* Recheck when the page becomes visible or the next interval fires. */ }
-  }
-  void refresh()
+  function refresh(){if(!document.hidden && !inbox.loading)void inbox.refresh()}
+  refresh()
   const timer=setInterval(refresh,30000)
   document.addEventListener('visibilitychange',refresh)
   onCleanup(()=>{
-    controller.abort()
     clearInterval(timer)
     document.removeEventListener('visibilitychange',refresh)
+    inbox.reset()
   })
-},{immediate:true})
+},{immediate:true,flush:'sync'})
 
 const accountMenuOpen = ref(false)
 const changePwdOpen = ref(false)

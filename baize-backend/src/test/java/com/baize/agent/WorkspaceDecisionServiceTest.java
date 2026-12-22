@@ -27,7 +27,7 @@ class WorkspaceDecisionServiceTest {
     private final WorkspaceCatalog catalog=mock(WorkspaceCatalog.class);
     private final KnowledgeBaseService knowledge=mock(KnowledgeBaseService.class);
     private final WorkspaceDecisionService service=new WorkspaceDecisionService(workspace,ontology,
-            knowledge,guard,llm,json,audit,catalog,mock(com.baize.events.FormProgressService.class));
+            knowledge,guard,llm,json,audit,catalog,mock(com.baize.events.FormProgressService.class),mock(com.baize.events.InboxService.class));
     private final UserContext user=UserContext.builder().userCode("D").roleName("调度").allowedActions(List.of("ALL")).build();
     private final WorkspaceService.Scope scope=new WorkspaceService.Scope("west","城西","D1","TRANSIT");
     private final WorkspaceDecisionService.Request request=new WorkspaceDecisionService.Request(
@@ -56,6 +56,15 @@ class WorkspaceDecisionServiceTest {
                 "graph",Map.of("center",event,"nodes",List.of(Map.of("category","asset","id","R1","status","STANDBY"))),
                 "plans",List.of(Map.of("planId","PLAN_A","metrics",List.of("120元")),Map.of("planId","PLAN_B","metrics",List.of("0元"))),
                 "assignees",List.of(Map.of("userCode","U1"))));
+    }
+
+    @Test void personalInboxShortcutsDoNotStealSpecificActionsOrSurveyProgress(){
+        for (String question: List.of("我的待办","把我的待办全部列出来","我今天还有哪些事没办完？","我还有哪些待处理的工单",
+                "我现在有哪些交接待办需要处理？","我的待填表单","帮我查询一下当前分配给我的维修工单。"))
+            assertThat(InboxQuery.matches(question)).as(question).isTrue();
+        for (String question: List.of("请给李师傅发送待办，核对恢复时间","我下发的问卷谁没填","帮我回填维修进度",
+                "查询上月已关闭的维修工单","分析粤A·88210的工单","查看李师傅的待办","把我的待办发给负责人"))
+            assertThat(InboxQuery.matches(question)).as(question).isFalse();
     }
 
     @Test void messageRouteOnlyUsesExcerptsAndDoesNotTreatQuestionsAsNotifications(){

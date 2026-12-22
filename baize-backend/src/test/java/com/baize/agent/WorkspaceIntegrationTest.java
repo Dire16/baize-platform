@@ -295,9 +295,12 @@ class WorkspaceIntegrationTest {
         String code=jdbc.queryForObject("SELECT task_code FROM collaboration_task WHERE form_batch=?::uuid AND recipient_code='EMP_LI'",String.class,batch);
         var detail=call(get("/api/events/forms/"+code),200).path("data");
         assertThat(detail.path("fields")).hasSize(1);
+        assertThat(askInbox("我的待填表单").path("inbox").findValuesAsText("id")).containsOnlyOnce(code);
+        assertThat(askInbox("我的协同消息").path("inbox").findValuesAsText("id")).doesNotContain(code);
         assertThat(detail.at("/automatic/surveyWeek").asText()).isEqualTo("2026-W01");
         formPost(code+"/submit",Map.of("feeling","可以","targetCode","替换"),400);
         formPost(code+"/submit",Map.of("feeling","希望多些清淡的菜"),200);
+        assertThat(inbox().findValuesAsText("id")).doesNotContain(code);
         assertThat(decide(query).at("/data/reply").asText()).contains("你已提交").doesNotContain("张调度");
         login("EMP_ZHAO");
         var values=call(get("/api/events/forms/"+code),200).at("/data/values");
@@ -372,12 +375,14 @@ class WorkspaceIntegrationTest {
         login("EMP_LI");
         int count=call(get(base+"/count"),200).path("data").asInt();
         assertThat(count).isPositive();
+        assertThat(askInbox("我的协同消息").path("inbox").findValuesAsText("id")).containsOnlyOnce(code);
         assertThat(call(get(base),200).path("data").toString()).contains(code,"请确认交接记录");
         call(post(handle).contentType("application/json").content(start),200);
         call(post(handle).contentType("application/json").content(start),409);
         call(post(handle).contentType("application/json").content("{\"action\":\"COMPLETE\",\"result\":\" \"}"),400);
         call(post(handle).contentType("application/json").content(finish),200);
         call(post(handle).contentType("application/json").content(finish),409);
+        assertThat(inbox().findValuesAsText("id")).doesNotContain(code);
         assertThat(call(get(base+"/count"),200).path("data").asInt()).isEqualTo(count-1);
         login("EMP_ZHANG");
         assertThat(call(get(base),200).path("data").toString()).contains(code,"已核对，交接记录齐全");
@@ -453,6 +458,53 @@ class WorkspaceIntegrationTest {
         assertThat(stats.path("compared").asInt()).isPositive();
     }
 
+    private JsonNode inbox() throws Exception {
+        return call(get("/api/events/inbox"),200).path("data");
+    }
+
+    private JsonNode askInbox(String question) throws Exception {
+        var answer=decide(Map.of("scopeId",WEST,"question",question)).path("data");
+        assertThat(answer.at("/meta/tool").asText()).isEqualTo("TODOS");
+        assertThat(answer.at("/meta/calls")).isEmpty();
+        assertThat(answer.path("action").asText()).isEmpty();
+        return answer;
+    }
+
+    @Test @Transactional void repairWithoutHandoverStillAppearsInPersonalInbox() throws Exception {
+        // Close the seed task inside this rolled-back test so the no-handover branch is exercised.
+        login("EMP_LI");
+        if ("DISPATCHING".equals(detail("INC-WEST-2026-001",200).at("/graph/center/status").asText())) {
+            submit("ACTION_REPAIR_FEEDBACK","INC-WEST-2026-001","inbox-close-seed",Map.of("close","true",
+                    "estimatedRecoveryTime","2030-01-01T12:00","repairProgress","已完成","busVoltageV","0","insulationMohm","800"),200);
+        }
+        login("EMP_ZHANG");
+        var code=restartTransitDemo();
+        assertThat(inbox().findValuesAsText("id")).containsOnlyOnce(code);
+        submit("ACTION_DISPATCH_WORKORDER",code,code+"-assigned",Map.of("planId","PLAN_B","priority","URGENT",
+                "assigneeCode","EMP_LI","estimatedRecoveryTime","2030-01-01T12:00"),200);
+        assertThat(inbox().findValuesAsText("id")).doesNotContain(code);
+        login("EMP_LI");
+        var current=inbox();
+        assertThat(current.findValuesAsText("id")).containsOnlyOnce(code);
+        assertThat(askInbox("我今天还有哪些事情需要处理？").path("inbox")).isEqualTo(current);
+        var assigned=askInbox("帮我查询一下当前分配给我的维修工单。").path("inbox");
+        assertThat(assigned.findValuesAsText("id")).contains(code);
+        assertThat(assigned.findValuesAsText("kind")).containsOnly("repair");
+        var handovers=askInbox("我现在有哪些交接待办需要处理？");
+        assertThat(handovers.path("inbox").findValuesAsText("id")).doesNotContain(code);
+        assertThat(handovers.path("inbox")).isEmpty();
+        assertThat(handovers.path("reply").asText()).contains("暂无交接待办","在办维修工单");
+        assertThat(handovers.path("relatedRepairs").findValuesAsText("id")).containsOnlyOnce(code);
+        submit("ACTION_REPAIR_FEEDBACK",code,code+"-progress",Map.of("close","false","repairProgress","正在检查"),200);
+        assertThat(inbox().findValuesAsText("id")).containsOnlyOnce(code);
+        login("EMP_WANG");
+        assertThat(inbox().findValuesAsText("id")).doesNotContain(code);
+        var supervisor=askInbox("我现在有什么待办？各场站还有哪些需要我关注的问题？");
+        assertThat(supervisor.path("reply").asText()).contains("监管关注","不计入个人待办");
+        assertThat(supervisor.path("inbox").findValuesAsText("id")).doesNotContain(code);
+        assertThat(call(get("/api/events/incidents"),200).path("data").toString()).contains(code);
+    }
+
     @Test void handover() throws Exception {
         login("EMP_ZHANG");
         assertThat(call(get("/api/workspace/scopes"),200).path("data")).hasSize(1);
@@ -481,12 +533,17 @@ class WorkspaceIntegrationTest {
         submit("ACTION_DISPATCH_WORKORDER",code,code+"-2",fields,409);
         login("EMP_LI");
         assertThat(detail(code,200).at("/graph/pendingTodos")).hasSize(1);
+        var pending=askInbox("我现在还有哪些事情需要处理？").path("inbox");
+        assertThat(pending.findValuesAsText("id")).containsOnlyOnce(code);
+        assertThat(askInbox("交接待办").path("inbox").findValuesAsText("id")).containsOnlyOnce(code);
+        assertThat(inbox()).isEqualTo(pending);
         var assigned=call(get("/api/events/incidents"),200).path("data");
         assertThat(assigned.toString()).contains(code,"\"handover\":true").doesNotContain("affectedPassengers","INC-EAST");
         assertThat(detail(code,200).path("priority").asText()).isEqualTo("URGENT");
         submit("ACTION_REPAIR_FEEDBACK",code,code+"-3",Map.of("close","true","estimatedRecoveryTime","2030-01-01T12:00",
                 "repairProgress","已完成","busVoltageV","0","insulationMohm","800"),200);
         assertThat(detail(code,200).at("/graph/pendingTodos")).isEmpty();
+        assertThat(inbox().findValuesAsText("id")).doesNotContain(code);
         var completed=call(get("/api/events/incidents"),200).path("data");
         assertThat(completed.findValues("event")).anyMatch(e -> code.equals(e.path("instanceCode").asText())
                 && "2030-01-01T12:00".equals(e.at("/properties/estimatedRecoveryTime").asText()));

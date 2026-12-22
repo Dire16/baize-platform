@@ -98,8 +98,6 @@ export const useAuthStore = defineStore('auth', () => {
   const lastIntercept = ref<RedCardIntercept | null>(null)
   const backendReady = ref<boolean>(true)
   const loading = ref<boolean>(false)
-  const handoverCount = ref<number>(0)
-  const messageCount = ref(0)
   const totalKbCount = ref<number>(8)
   const authorizedKbCountValue = ref<number | null>(null)
   const toasts = ref<ToastItem[]>([])
@@ -375,8 +373,6 @@ export const useAuthStore = defineStore('auth', () => {
     lastIntercept,
     backendReady,
     loading,
-    handoverCount,
-    messageCount,
     totalKbCount,
     toasts,
     processImprovements,

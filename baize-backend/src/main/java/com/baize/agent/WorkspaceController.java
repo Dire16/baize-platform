@@ -3,6 +3,7 @@ package com.baize.agent;
 import com.baize.audit.AuditLogService;
 import com.baize.common.*;
 import com.baize.extraction.MaterialParserService;
+import com.baize.events.InboxService;
 import com.baize.ontology.OntologyKernelService;
 import com.baize.security.*;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class WorkspaceController {
     private final WorkspaceService workspace;
+    private final InboxService inbox;
     private final WorkspaceDecisionService decision;
     private final ObjectMapper json;
     private final OntologyKernelService ontology;
@@ -63,9 +65,13 @@ public class WorkspaceController {
     public ApiResponse<?> bootstrap(@RequestParam String scopeId) {
         var ctx = UserContextHolder.require();
         var scope = workspace.requireScope(ctx,scopeId);
-        if ("GENERAL".equals(scope.industryDomain())) return ApiResponse.ok(Map.of("events",List.of(),"todos",List.of()));
+        if ("GENERAL".equals(scope.industryDomain())) return ApiResponse.ok(Map.of("events",List.of(),"todos",List.of(),"inbox",List.of()));
         var events = ontology.queryInstances("Incident",Map.of("depotId",scope.depotId(),"industryDomain",scope.industryDomain()),ctx);
-        return ApiResponse.ok(Map.of("events",events, "todos", workspace.todos(scope,ctx)));
+        var data=new LinkedHashMap<String,Object>();
+        data.put("events",events);
+        data.put("todos",workspace.todos(scope,ctx));
+        if(!ctx.getAllowedMenus().contains("events")) data.put("inbox",inbox.load(ctx,scope).items());
+        return ApiResponse.ok(data);
     }
 
     @GetMapping("/detail")

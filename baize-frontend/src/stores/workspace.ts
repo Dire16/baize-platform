@@ -48,7 +48,6 @@ export const useWorkspace = defineStore('workspace', () => {
     dirty.value = false
     error.value = ''
     pending.value = false
-    auth.handoverCount = 0
     epoch.value++
   }
   function select(id:string, entry = '') {
