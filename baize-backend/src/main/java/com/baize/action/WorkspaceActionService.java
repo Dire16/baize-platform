@@ -89,6 +89,13 @@ public class WorkspaceActionService {
         var action=type.requireAction(r.actionCode());
         List<ActionRules.Rule> effective=action.specialized()
                 ?actionRules.load(r.actionCode(),"Incident",scope.industryDomain(),true):List.of();
+        // A manually opened dispatch form has no model trace. Compare the rules it displayed
+        // with the locked version and still validate the actual vehicle and assignee below.
+        if ("ACTION_DISPATCH_WORKORDER".equals(r.actionCode()) && r.formData().containsKey("ruleFingerprint")) {
+            if (!ActionRules.fingerprint(effective).equals(r.formData().get("ruleFingerprint"))) {
+                throw new BizException(ErrorCode.CONFLICT,"派单规章已更新，请关闭表单后重新打开并核对");
+            }
+        }
         if (r.decisionTrace()!=null && !r.decisionTrace().isBlank()) {
             var snapshots=jdbc.queryForList("""
                 SELECT snapshot_payload::text FROM audit_event_log
@@ -177,7 +184,9 @@ public class WorkspaceActionService {
                 var mechanic=workspace.assignees(scope).stream().filter(u->assignee.equals(u.get("userCode"))).findFirst()
                         .orElseThrow(()->new BizException(ErrorCode.BAD_REQUEST,"请选择同站在职维修员"));
                 updated=dispatch(ctx,scope,r,event,effective,versions,id);
-                detail="派单给 "+mechanic.get("displayName")+" · "+("URGENT".equals(r.formData().get("priority"))?"特急":"高优")
+                boolean manual = r.decisionTrace()==null || r.decisionTrace().isBlank();
+                receipt.put("dispatchMode",manual ? "MANUAL" : "ASSISTED");
+                detail=(manual ? "人工派单给 " : "派单给 ")+mechanic.get("displayName")+" · "+("URGENT".equals(r.formData().get("priority"))?"特急":"高优")
                     +" · "+("PLAN_A".equals(r.formData().get("planId"))?"方案 A":"方案 B");
                 receipt.put("assigneeCode",assignee);
                 if ("PLAN_A".equals(r.formData().get("planId"))) receipt.put("resource",r.formData().get("resource"));

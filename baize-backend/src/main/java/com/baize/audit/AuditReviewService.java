@@ -139,7 +139,7 @@ public class AuditReviewService {
             try {
                 var raw=json.readTree((String)row.remove("evidence"));
                 var fields=new LinkedHashMap<String,Object>();
-                for(String k:List.of("initialTitle","status","severity","fromStatus","actionCode","decisionTrace",
+                for(String k:List.of("initialTitle","status","severity","fromStatus","actionCode","decisionTrace","dispatchMode",
                         "modelId","modelName","reasoningEffort","plans","planId","priority","resource","assigneeCode","receiptNo",
                         "_deptName","_roleCodes","draft","scopeId","calls")) {
                     if(raw.has(k)) fields.put(k,raw.get(k));

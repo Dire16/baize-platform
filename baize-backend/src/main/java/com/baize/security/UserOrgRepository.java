@@ -297,6 +297,7 @@ public class UserOrgRepository {
         // 合入未过期的临时跨区授权
         Instant now = Instant.now();
         for (Map<String, Object> grant : row.tempGrants) {
+            if (grant == null) continue;
             Object depotObj = grant.get("depotId");
             if (depotObj == null) {
                 depotObj = grant.get("deptCode");
@@ -304,15 +305,8 @@ public class UserOrgRepository {
             if (depotObj == null || String.valueOf(depotObj).isBlank()) {
                 continue;
             }
-            Object expObj = grant.get("expiresAt");
-            if (expObj != null && !String.valueOf(expObj).isBlank()) {
-                try {
-                    if (Instant.parse(String.valueOf(expObj)).isBefore(now)) {
-                        continue;
-                    }
-                } catch (Exception ignored) {
-                    // 非标准 ISO 时间跳过过期拦截，容错处理
-                }
+            if (!TemporaryGrant.active(grant.get("expiresAt"), now)) {
+                continue;
             }
             rawCodes.add(String.valueOf(depotObj).trim());
         }

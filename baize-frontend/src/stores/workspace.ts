@@ -16,6 +16,7 @@ export interface GraphData {
 }
 export interface Plan { planId: string; title: string; metrics: {label: string; value: string; unit: string}[] }
 export interface Entry {
+  ruleFingerprint?:string
   graph: GraphData; plans: Plan[]; assignees: {userCode:string; displayName:string}[]
   timeline: {operator?:string; type?:string; detail:string; time:string; traceId:string}[]; priority: string
 }

@@ -32,6 +32,27 @@ class IamAuthIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private com.baize.security.UserOrgRepository users;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void onlyValidFutureTemporaryGrantsExtendDepotScope() throws Exception {
+        var now=java.time.Instant.now();
+        assertFalse(com.baize.security.TemporaryGrant.active(now.toString(), now));
+        for (String expiry : java.util.List.of("", "not-a-date", "2099-06-01T00:00:00", now.minusSeconds(60).toString(),
+                now.plusSeconds(3600).atOffset(java.time.ZoneOffset.ofHours(8)).toString())) {
+            var grant=new java.util.HashMap<String,String>();
+            grant.put("depotId","DEPOT_EAST");
+            if (!expiry.isEmpty()) grant.put("expiresAt",expiry);
+            jdbcTemplate.update("UPDATE sys_perm_policy SET temp_grants=?::jsonb WHERE user_code='EMP_ZHANG'",
+                    objectMapper.writeValueAsString(java.util.List.of(grant)));
+            var depots=users.findByUserCode("EMP_ZHANG").orElseThrow().getAllowedDepotIds();
+            assertTrue(depots.contains("DEPOT_WEST"));
+            assertEquals(expiry.endsWith("+08:00"),depots.contains("DEPOT_EAST"));
+        }
+    }
+
     @Test
     void fullAuthAndDepartmentRoleUserLifecycle() throws Exception {
         String testDept = "DEPOT_TEST_IAM_99";

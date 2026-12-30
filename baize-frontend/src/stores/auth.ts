@@ -173,7 +173,7 @@ export const useAuthStore = defineStore('auth', () => {
     const item = processImprovements.value.find((p) => p.id === id)
     if (item) {
       item.status = 'applied'
-      showToast(`已审定发布 L3 过程改进 [${item.id}]，流程耗时 X 光已实时联动提速！`, 'success')
+      showToast('已完成模拟确认，业务流程和耗时统计保持原样。', 'info')
     }
   }
 

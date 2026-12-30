@@ -224,9 +224,8 @@
                   </div>
                 </div>
 
-                <span class="bz-tag bz-tag-status-ok shrink-0 tabular">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                  {{ probeMap[c.connectorCode] ? `${probeMap[c.connectorCode].latencyMs}ms` : c.status }}
+                <span class="bz-tag shrink-0" :title="probeMap[c.connectorCode]">
+                  {{ c.status==='ACTIVE'?'已启用':'未启用' }} · 外部未验证
                 </span>
               </div>
 
@@ -243,7 +242,7 @@
               </p>
             </div>
 
-            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 class="bz-btn-secondary h-7 px-2.5 text-[11.5px] text-blue-700 border-blue-200 hover:bg-blue-50"
@@ -264,7 +263,7 @@
                   class="bz-btn-ghost h-7 px-2.5 text-[11.5px]"
                   @click="probeConnector(c.connectorCode)"
                 >
-                  探针
+                  检查本地配置
                 </button>
               </div>
             </div>
@@ -321,7 +320,7 @@
               </div>
             </div>
 
-            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 class="bz-btn-secondary h-7 px-2.5 text-[11.5px] text-blue-700 border-blue-200 hover:bg-blue-50"
@@ -1767,7 +1766,7 @@
                 <select v-model="newActionForm.adapterMode" class="bz-input w-full px-3 py-1.5">
                   <option value="HOSTED_LEDGER">轻托管台账库 (HOSTED_LEDGER)</option>
                   <option value="HTTP_REST">外部 REST 接口 (HTTP_REST)</option>
-                  <option value="MOCK_LEGACY">外部系统联调 (MOCK_LEGACY)</option>
+                  <option value="MOCK_LEGACY">本地模拟读取 (MOCK_LEGACY)</option>
                 </select>
               </label>
             </div>
@@ -2146,7 +2145,7 @@ const permissionDenied = ref(false)
 const externalConnectors = ref<ExternalConnector[]>([])
 const hostedModels = ref<HostedModel[]>([])
 const hostedInstanceCount = ref(0)
-const probeMap = reactive<Record<string, { latencyMs: number; checkedAt: string }>>({})
+const probeMap = reactive<Record<string,string>>({})
 
 const dbTypes = ref<OntoType[]>([])
 const linkTypes = ref<OntoLinkType[]>([])
@@ -2980,19 +2979,18 @@ async function deleteCurrentConnector() {
 }
 
 async function probeConnector(connectorCode: string) {
+  delete probeMap[connectorCode]
   try {
-    const res = await http.post<ApiResponse<{ latencyMs: number; checkedAt: string; message: string }>>(
-      '/ontology/connectors/probe',
-      { connectorCode }
+    const res = await http.post<ApiResponse<{ checkedAt: string; message: string }>>(
+      '/ontology/connectors/probe', { connectorCode }
     )
-    probeMap[connectorCode] = {
-      latencyMs: res.data.data.latencyMs,
-      checkedAt: res.data.data.checkedAt
-    }
-    auth.showToast(`${connectorCode} 探针通过（延迟 ${res.data.data.latencyMs}ms）`, 'success')
+    const check=res.data.data
+    probeMap[connectorCode]='本地配置检查时间 '+new Date(check.checkedAt).toLocaleString()
+    auth.showToast(check.message, 'success')
   } catch (err) {
     const intercept = extractIntercept(err)
     if (intercept) auth.setIntercept(intercept)
+    else auth.showToast(extractErrorMessage(err,'本地配置检查失败'), 'danger')
   }
 }
 

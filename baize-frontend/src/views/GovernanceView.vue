@@ -94,7 +94,7 @@
               <h3 class="text-[15px] font-semibold text-slate-900">消除节点排队空转等待 · 压缩端到端总周期</h3>
             </div>
             <p class="text-[12px] text-slate-500 mt-0.5">
-              以下为过程优化演示方案，实际耗时变化请在审计复盘中查看。
+              以下方案仅供演示。确认结果只保留在本次页面会话中，实际耗时请在审计复盘中查看。
             </p>
           </div>
           <button
@@ -131,7 +131,7 @@
             </div>
             <div class="pt-1 flex justify-end">
               <span v-if="p.status === 'applied'" class="text-[12px] font-semibold text-emerald-700">
-                ✓ 已审定发布并在全链路生效
+                已演示确认，实际流程保持原样
               </span>
               <button
                 v-else
@@ -139,7 +139,7 @@
                 class="apple-btn-primary px-4 py-1.5 text-[12px] font-medium"
                 @click="auth.applyProcessImprovement(p.id)"
               >
-                审定并发布流程改进
+                模拟确认改进方案
               </button>
             </div>
           </div>

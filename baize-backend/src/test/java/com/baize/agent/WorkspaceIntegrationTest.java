@@ -763,6 +763,37 @@ class WorkspaceIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT properties->>'name' FROM onto_object_instance WHERE object_type_code='P0Teams' AND depot_id='DEPOT_EAST'",String.class)).isEqualTo("值班组");
     }
 
+    @Test @Transactional void manualDispatchRechecksRulesAndReturnsOneReceiptWithoutModel() throws Exception {
+        login("EMP_ZHANG");
+        var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();
+        var fields=new java.util.HashMap<>(Map.of("planId","PLAN_B","priority","HIGH","assigneeCode","EMP_LI",
+                "ruleFingerprint",detail(code,200).path("ruleFingerprint").asText()));
+        String action="ACTION_DISPATCH_WORKORDER";
+        jdbc.update("UPDATE rule_definition SET rule_name='修改后的调度规则' WHERE rule_code='RULE-SAFE-01'");
+        assertThat(submit(action,code,code+"-old",fields,409).path("message").asText()).contains("规章");
+        assertThat(detail(code,200).at("/graph/center/status").asText()).isEqualTo("OPEN");
+        fields.put("ruleFingerprint",detail(code,200).path("ruleFingerprint").asText());
+        var receipt=submit(action,code,code+"-new",fields,200).path("data");
+        assertThat(receipt.path("dispatchMode").asText()).isEqualTo("MANUAL");
+        assertThat(receipt.has("decisionTrace")).isFalse();
+        assertThat(receipt.path("detail").asText()).contains("人工派单给 李师傅");
+        assertThat(submit(action,code,code+"-new",fields,200).at("/data/receiptNo")).isEqualTo(receipt.path("receiptNo"));
+        login("EMP_WANG");
+        var replay=call(get("/api/audit/replay").param("instanceCode",code),200).path("data");
+        assertThat(replay.findValuesAsText("dispatchMode")).containsExactly("MANUAL");
+        login("EMP_LI");
+        assertThat(askInbox("交接待办").path("inbox").findValuesAsText("id")).containsOnlyOnce(code);
+    }
+
+    @Test @Transactional void connectorCheckDoesNotClaimExternalHealthOrLatency() throws Exception {
+        login("EMP_ZHAO");
+        var check=call(post("/api/ontology/connectors/probe").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("connectorCode","CONN_OA_LEAVE"))),200).path("data");
+        assertThat(check.path("checkScope").asText()).isEqualTo("LOCAL_CONFIG");
+        assertThat(check.path("externalStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(check.has("healthy") || check.has("latencyMs")).isFalse();
+    }
+
     @Test @Transactional void changedRulesInvalidateDecisionBeforeDispatch() throws Exception {
         login("EMP_ZHANG");
         var code=call(post("/api/workspace/demo/incident"),200).at("/data/instanceCode").asText();

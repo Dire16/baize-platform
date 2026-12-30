@@ -87,7 +87,8 @@
       </details>
       <div v-for="l in submissions" :key="l.trace" class="mt-2">
        <p v-for="(pair,key) in l.changes" :key="key" class="change">{{name(String(key))}}　<del><BusinessText :text="name(pair.before)" :names="directory"/></del> → <b><BusinessText :text="name(pair.after)" :names="directory"/></b></p>
-       <p v-if="!l.data.decisionTrace">派单已确认，未关联模型草稿，无法比较。</p>
+       <p v-if="l.data.dispatchMode==='MANUAL'">调度员人工选择方案并确认派单，未采用模型草稿。</p>
+       <p v-else-if="!l.data.decisionTrace">派单已确认，未关联模型草稿，无法比较。</p>
        <p v-else-if="!Object.keys(l.changes).length">派单方案、资源、优先级和维修员与模型建议一致。</p>
        <BusinessLink v-if="l.data.decisionTrace" label="查看对应建议" :info="suggestion(l.data.decisionTrace)"/>
       </div>
@@ -125,7 +126,7 @@ interface Log{
  ruleKeys?:Record<string,string>
  trace:string;time:string;operator:string;role:string;account:string;type:string;detail:string;rules:string[]
  changes:Record<string,{before:string;after:string}>;t1?:string;t2?:string;t3?:string;t4?:string
- data:{modelName?:string;_deptName?:string;initialTitle?:string;status:string;fromStatus?:string;actionCode?:string;decisionTrace?:string;modelId?:string
+ data:{modelName?:string;_deptName?:string;initialTitle?:string;status:string;fromStatus?:string;actionCode?:string;dispatchMode?:string;decisionTrace?:string;modelId?:string
   reasoningEffort?:string;planId?:string;plans?:Plan[];draft?:Record<string,string>;scopeId?:string;receiptNo?:string}
 }
 interface Replay{names?:Names;item:CaseItem;logs:Log[];todos:{started:string;resolved?:string;title:string;status:string}[]}

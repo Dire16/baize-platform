@@ -94,7 +94,10 @@
               </td>
               <td>
                 <div class="flex gap-1.5 flex-wrap justify-end">
-                  <button v-if="row.dispatch" class="bz-btn-primary" @click="workspace(row)">进入沙盘处置</button>
+                  <template v-if="row.dispatch">
+                    <button class="bz-btn-primary" @click="workspace(row)">进入沙盘处置</button>
+                    <button class="bz-btn-secondary" @click="open(row,'dispatch')">人工派单</button>
+                  </template>
                   <template v-if="row.repair">
                     <button class="bz-btn-primary" @click="open(row,'repair')">回填进度</button>
                     <button class="bz-btn-secondary" @click="workspace(row)">对话回填</button>
@@ -122,19 +125,19 @@
       </footer>
     </div>
 
-    <dialog ref="dialog" aria-labelledby="task-title" @cancel="busy && $event.preventDefault()" @close="selected=undefined">
+    <dialog ref="dialog" aria-labelledby="task-title" @cancel="busy && $event.preventDefault()" @close="selected=undefined;requestId='';dispatchReceipt=undefined">
       <article v-if="selected" class="p-5 space-y-4">
         <header class="flex gap-3 items-start justify-between">
           <div>
             <h2 id="task-title" class="text-base font-semibold">{{selected.event?.title || (selected.formTask?selected.content:'协同消息')}}</h2>
-            <small>{{selected.label}} · {{time(selected.createdAt)}} · <BusinessLink v-if="selected.event" :info="eventInfo(selected.event)" label="事件档案"/><template v-else>{{selected.sender+' 发给 '+selected.recipient}}</template></small>
+            <small>{{dispatchReceipt?'已派单':selected.label}} · {{time(selected.createdAt)}} · <BusinessLink v-if="selected.event" :info="eventInfo(selected.event)" label="事件档案"/><template v-else>{{selected.sender+' 发给 '+selected.recipient}}</template></small>
           </div>
           <button class="bz-btn-ghost text-lg" aria-label="关闭" :disabled="busy" @click="dialog?.close()">×</button>
         </header>
         <TaskForm v-if="selected.formTask" :key="selected.id" :code="selected.id" :completed="!!selected.completedAt"
           @busy="busy=$event" @success="success('填报已提交，待办已完成')"/>
         <template v-else-if="selected.event">
-          <p>{{selected.event.depotName}} · {{selected.owner||'暂无责任人'}} · <BusinessLink v-if="selected.event.externalRefNo" :info="orderInfo(selected.event.externalRefNo,selected.event.title)"/><template v-else>尚未生成工单</template></p>
+          <p v-if="!dispatchReceipt">{{selected.event.depotName}} · {{selected.owner||'暂无责任人'}} · <BusinessLink v-if="selected.event.externalRefNo" :info="orderInfo(selected.event.externalRefNo,selected.event.title)"/><template v-else>尚未生成工单</template></p>
           <dl class="grid gap-2 text-xs">
             <div v-for="(v,k) in selected.event.properties" :key="k" class="flex gap-3">
               <dt class="text-slate-500 w-24 shrink-0">{{labels[k]||k}}</dt>
@@ -154,16 +157,21 @@
           </div>
           <p v-if="selected.supervision" class="text-rose-700"><BusinessText :text="selected.supervision" :names="ticketNames(selected)"/></p>
           <p v-if="selected.handover" class="text-amber-800">交接待办 · 请在结单时补齐恢复时间</p>
-          <template v-if="mode==='repair'">
+          <template v-if="mode==='repair'||mode==='dispatch'">
+            <p v-if="mode==='dispatch'&&!dispatchReceipt" class="text-sm text-slate-600">人工派单无需调用模型。请核对方案、维修员和优先级，确认后写入白泽台账。</p>
             <p v-if="!entry && !detailError">正在核对工单…</p>
             <ActionForm v-if="entry" :entry="entry" :scope-id="scopeId(selected.event)" :request-id="requestId"
-              action="ACTION_REPAIR_FEEDBACK" :disabled="false" @submitting="busy=$event" @success="success($event.detail)"/>
+              :key="requestId" :action="mode==='dispatch'?'ACTION_DISPATCH_WORKORDER':'ACTION_REPAIR_FEEDBACK'"
+              :disabled="false" :receipt="dispatchReceipt" @submitting="busy=$event" @success="finishOrder"/>
           </template>
           <form v-else-if="mode==='supervise'" @submit.prevent="handle('SUPERVISE')">
             <label>督办要求<textarea v-model="note" maxlength="200" required rows="3"/></label>
             <button class="bz-btn-primary" :disabled="busy||!note.trim()">确认督办</button>
           </form>
-          <button v-else-if="auth.hasMenu('workspace')" class="bz-btn-primary" @click="workspace(selected)">{{selected.dispatch?'进入沙盘处置':'查看上下文'}}</button>
+          <div v-else-if="auth.hasMenu('workspace')" class="flex gap-2 flex-wrap">
+            <button class="bz-btn-primary" @click="workspace(selected)">{{selected.dispatch?'进入沙盘处置':'查看上下文'}}</button>
+            <button v-if="selected.dispatch" class="bz-btn-secondary" @click="open(selected,'dispatch')">人工派单</button>
+          </div>
         </template>
         <template v-else>
           <p class="message">{{selected.content}}</p>
@@ -194,7 +202,7 @@ import {useInbox,type TaskKind} from '@/stores/inbox'
 import http,{extractErrorMessage,type ApiResponse} from '@/api/http'
 import {useAuthStore} from '@/stores/auth'
 import type {Entry,Incident} from '@/stores/workspace'
-import ActionForm from '@/components/workspace/ActionForm.vue'
+import ActionForm,{type Receipt} from '@/components/workspace/ActionForm.vue'
 
 type Order=Incident & {depotName:string;ownerId:string;sourceMode:string}
 import BusinessLink from '@/components/BusinessLink.vue'
@@ -314,9 +322,9 @@ async function load(){
     ready.value=true;error.value=''
     if(typeof route.query.task==='string'){
       const row=inbox.value.find(r=>r.id===route.query.task && isMine(r))
-      const repair=route.query.mode==='repair'
+      const action=route.query.mode
       void router.replace({path:'/events',query:{view:'mine'}})
-      if(row)void open(row,repair&&row.repair?'repair':'')
+      if(row)void open(row,action==='repair'&&row.repair?'repair':action==='dispatch'&&row.dispatch?'dispatch':'')
       else auth.showToast('该待办已完成、已转派或不在当前范围内','amber')
     }
   }catch(e){if(ticket===version){personal.centerCount=undefined;error.value=extractErrorMessage(e,'清单刷新失败')}}
@@ -330,14 +338,34 @@ const history=computed(()=>{
     r.event.industryDomain===e.industryDomain && r.event.properties.assetCode===e.properties.assetCode)
 })
 const mode=ref(''),busy=ref(false),note=ref(''),detailError=ref(''),requestId=ref('')
+const dispatchReceipt=ref<Receipt>()
+function finishOrder(receipt:Receipt){
+  if(mode.value!=='dispatch')return success(receipt.detail)
+  dispatchReceipt.value=receipt
+  void load()
+}
 async function open(row:Row,action=''){
+  dispatchReceipt.value=undefined
   mode.value=action;selected.value=row;note.value=detailError.value='';entry.value=undefined
-  dialog.value?.showModal()
-  if(action!=='repair'||!row.event)return
+  if(!dialog.value?.open)dialog.value?.showModal()
+  if(!['repair','dispatch'].includes(action)||!row.event)return
   const id=requestId.value=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
   try{
     const {data}=await http.get<ApiResponse<Entry>>('/workspace/detail',{params:{scopeId:scopeId(row.event),instanceCode:row.id}})
-    if(requestId.value===id)entry.value={...data.data,plans:[]}
+    if(requestId.value!==id||selected.value?.id!==row.id)return
+    const current=data.data.graph.center
+    if(action==='dispatch'){
+      if(!row.dispatch||current.status!=='OPEN'||current.industryDomain!=='TRANSIT'||
+         !current.authorizedActions.includes('ACTION_DISPATCH_WORKORDER')||auth.currentUser?.sodReadonly){
+        detailError.value='当前事件已无法派单，请关闭后刷新清单'
+        return
+      }
+      if(!data.data.plans.length||!data.data.assignees.length||!data.data.ruleFingerprint){
+        detailError.value='缺少可用方案、同站维修员或规章信息，请核对配置后重试'
+        return
+      }
+      entry.value=data.data
+    }else entry.value={...data.data,plans:[]}
   }catch(e){if(requestId.value===id)detailError.value=extractErrorMessage(e)}
 }
 function success(text:string){

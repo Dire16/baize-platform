@@ -90,7 +90,7 @@
         </template>
         <p v-if="error" class="text-red-700 text-xs" role="alert"><BusinessText :text="error" :names="directory"/></p>
         <div class="flex justify-end">
-          <button class="bz-btn-primary px-3 h-8" :disabled="disabled||busy">
+          <button class="bz-btn-primary px-3 h-8" :disabled="disabled||busy||(!repair&&(!data.planId||unavailable(data.planId)))">
             {{disabled?'仅供回顾':busy?'提交中':repair?'确认回填':'确认派单'}}
           </button>
         </div>
@@ -137,10 +137,16 @@ const error=ref(''),busy=ref(false)
 watch([data,values],()=>{error.value='';emit('dirty')})
 async function confirmAction(){
   if (busy.value||props.disabled||props.receipt)return
+  if(!repair&&!props.form&&(!data.planId||unavailable(data.planId))){
+    error.value='请选择可用的派单方案'
+    return
+  }
   busy.value=true;error.value='';emit('submitting',true)
   const fields=repair?['close','saveAsExperience','repairProgress','estimatedRecoveryTime','busVoltageV','insulationMohm']:
     ['assigneeCode','priority','planId','resource','estimatedRecoveryTime','notifySafety']
-  const formData=props.form?values:Object.fromEntries(Object.entries(data).filter(([k])=>fields.includes(k)).map(([k,v])=>[k,String(v)]))
+  const formData:Record<string,string>=props.form?values:Object.fromEntries(Object.entries(data).filter(([k])=>fields.includes(k)).map(([k,v])=>[k,String(v)]))
+  if(props.action==='ACTION_DISPATCH_WORKORDER'&&!props.decisionTrace&&props.entry?.ruleFingerprint)
+    formData.ruleFingerprint=props.entry.ruleFingerprint
   try{
     const {data:response}=await http.post('/actions/verify-execute',{actionCode:props.action,
       scopeId:props.scopeId||ws.selected,instanceCode:props.entry?.graph.center.instanceCode,requestId:props.requestId,decisionTrace:props.decisionTrace,formData},{timeout:70000})

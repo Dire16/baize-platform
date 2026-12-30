@@ -184,19 +184,13 @@ public class ConnectorConfigService {
 
     public Map<String, Object> probeConnector(String connectorCode) {
         Map<String, Object> conn = getConnectorOrThrow(connectorCode);
-        long start = System.currentTimeMillis();
-        Integer ok = jdbcTemplate.queryForObject("SELECT 1", Integer.class);
-        long dbMs = Math.max(1, System.currentTimeMillis() - start);
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("connectorCode", connectorCode);
-        res.put("connectorName", conn.get("connectorName"));
-        res.put("protocol", conn.get("protocol"));
-        res.put("baseUrl", conn.get("baseUrl"));
-        res.put("healthy", ok != null && ok == 1);
-        res.put("latencyMs", dbMs + 8 + (Math.abs(connectorCode.hashCode()) % 18));
-        res.put("checkedAt", OffsetDateTime.now().toString());
-        res.put("message", "探针校验通过：接口契约、鉴权头配置与字段脱敏规则均已就绪");
-        return res;
+        // Loading a saved configuration establishes no connection to its remote endpoint.
+        return Map.of("connectorCode", connectorCode,
+                "connectorName", conn.get("connectorName"),
+                "checkScope", "LOCAL_CONFIG",
+                "externalStatus", "UNVERIFIED",
+                "checkedAt", OffsetDateTime.now().toString(),
+                "message", "本地配置可读取。未请求外部系统，连通性、鉴权和读写能力尚未验证。");
     }
 
     /**

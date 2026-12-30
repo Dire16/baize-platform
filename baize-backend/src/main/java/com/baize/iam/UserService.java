@@ -3,6 +3,7 @@ package com.baize.iam;
 import com.baize.audit.AuditLogService;
 import com.baize.common.BizException;
 import com.baize.common.ErrorCode;
+import com.baize.security.TemporaryGrant;
 import com.baize.security.UserContext;
 import com.baize.security.UserOrgRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -238,7 +239,7 @@ public class UserService {
             String primaryScope = String.valueOf(primaryRole.get("defaultRowScopeMode"));
             allowedDepotIds = "ALL".equals(primaryScope) ? List.of("ALL") : List.of(deptCode);
         }
-        List<Map<String, Object>> tempGrants = toMapList(payload.get("tempGrants"));
+        List<Map<String, Object>> tempGrants = validatedGrants(payload.get("tempGrants"));
 
         String passwordHash = passwordEncoder.encode(rawPassword);
 
@@ -338,7 +339,7 @@ public class UserService {
         }
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> tempGrants = payload.containsKey("tempGrants")
-                ? toMapList(payload.get("tempGrants"))
+                ? validatedGrants(payload.get("tempGrants"))
                 : (List<Map<String, Object>>) existing.get("tempGrants");
 
         jdbcTemplate.update(
@@ -609,20 +610,22 @@ public class UserService {
         return Collections.emptyList();
     }
 
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> toMapList(Object val) {
-        if (val instanceof Collection<?> col) {
-            List<Map<String, Object>> list = new ArrayList<>();
-            for (Object o : col) {
-                if (o instanceof Map<?, ?> m) {
-                    Map<String, Object> copy = new LinkedHashMap<>();
-                    m.forEach((k, v) -> copy.put(String.valueOf(k), v));
-                    list.add(copy);
-                }
-            }
-            return list;
+    private List<Map<String, Object>> validatedGrants(Object val) {
+        if (val == null) return List.of();
+        if (!(val instanceof Collection<?> items)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "临时授权应为列表");
         }
-        return Collections.emptyList();
+        var now = Instant.now();
+        var result = new ArrayList<Map<String,Object>>();
+        for (var item : items) {
+            if (!(item instanceof Map<?, ?> grant) || !TemporaryGrant.active(grant.get("expiresAt"), now)) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "临时授权需填写未来的到期时间，请使用带时区的 ISO 8601 格式");
+            }
+            var copy = new LinkedHashMap<String,Object>();
+            grant.forEach((k,v) -> copy.put(String.valueOf(k), v));
+            result.add(copy);
+        }
+        return result;
     }
 
     private List<String> parseStringList(String json) {

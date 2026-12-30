@@ -106,7 +106,7 @@
               <span v-if="m.action&&!m.receipt">{{session.active===m.id?'待确认草稿':'已失效'}}</span>
             </div>
             <p v-if="m.recording" class="text-xs text-slate-500" role="status">正在保存处理结果…</p>
-            <p v-else-if="m.text && !(m.form && m.receipt)" class="leading-6 whitespace-pre-wrap"><BusinessText :text="m.text" :names="directories[m.id]"/></p>
+            <ReplyText v-else-if="m.text && !(m.form && m.receipt)" :text="m.text" :names="directories[m.id]"/>
             <InboxList v-if="m.inbox" :items="m.inbox" :scope-id="ws.selected" :disabled="submitting||running" @inspect="inspectTask"/>
             <button v-else-if="m.model==='我的待办'" class="text-xs text-blue-700" @click="send(m.question)">重新查询最新待办 →</button>
             <p v-if="m.saveError && !m.busy" role="alert" class="text-xs text-red-700">保存失败 · <BusinessText :text="m.saveError" :names="directories[m.id]"/>
@@ -131,6 +131,10 @@
             <p v-if="m.error" role="alert" class="text-red-700 bg-red-50 p-3 rounded-lg"><BusinessText :text="m.error" :names="directories[m.id]"/>
               <button v-if="!running && m.target" class="ml-2 underline" @click="send(m.question,[],m.target)">重试分析</button>
               <button v-else-if="!running&&!m.choices" class="ml-2 underline" @click="composer?.restore(m.question)">重新编辑</button>
+              <RouterLink v-if="!running && auth.hasMenu('events') && !auth.currentUser?.sodReadonly &&
+                m.source?.status==='OPEN' && m.source.industryDomain==='TRANSIT' &&
+                m.source.authorizedActions.includes('ACTION_DISPATCH_WORKORDER')"
+                class="bz-btn-secondary ml-2" :to="{path:'/events',query:{view:'mine',task:m.source.instanceCode,mode:'dispatch'}}">人工派单</RouterLink>
             </p>
             <div v-for="r in m.candidates" :key="r.instanceCode" class="bz-card p-3 flex flex-wrap gap-2 items-center">
               <BusinessLink :info="eventInfo(r)"/><small>{{status(r.status)}}</small>
@@ -210,6 +214,7 @@ import {eventInfo,orderInfo,nodeInfo,entryNames,type Names} from '@/components/b
 import type {RecordName} from '@/api/workspaceDecision'
 import {useInbox,type InboxItem} from '@/stores/inbox'
 import InboxList from '@/components/workspace/InboxList.vue'
+import ReplyText from '@/components/workspace/ReplyText.vue'
 interface Message {
   inbox?:InboxItem[]
   recordNames?:RecordName[]

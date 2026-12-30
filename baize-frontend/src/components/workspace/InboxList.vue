@@ -16,6 +16,7 @@
         </button>
         <div v-if="!compact && task.scopeId" class="actions">
           <button v-if="task.scopeId===scopeId" :disabled="disabled" @click="emit('inspect',task)">分析事件</button>
+          <button v-if="task.kind==='dispatch' && auth.hasMenu('events')" :disabled="disabled" @click="open(task,true)">人工派单</button>
           <button v-if="task.kind==='repair' && auth.hasMenu('events')" :disabled="disabled" @click="open(task,true)">填写维修进度</button>
           <button v-if="auth.hasMenu('events')" :disabled="disabled" @click="open(task)">查看详情</button>
         </div>
@@ -48,9 +49,9 @@ function status(item:InboxItem){
   if(item.kind==='message')return item.status==='PENDING'?'待接手':'办理中'
   return name(item.status)
 }
-function open(task:InboxItem,repair=false){
+function open(task:InboxItem,handle=false){
   if(!auth.hasMenu('events'))return emit('inspect',task)
-  void router.push({path:'/events',query:{task:task.id,view:'mine',mode:repair?'repair':undefined}})
+  void router.push({path:'/events',query:{task:task.id,view:'mine',mode:handle?task.kind:undefined}})
 }
 </script>
 <style scoped>
